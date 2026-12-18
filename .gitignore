@@ -1,0 +1,21 @@
+# Bazel output symlinks
+/bazel-*
+
+# Local build settings
+/.bazelrc.local
+
+# Local development
+/.env
+/.env.*
+!/.env.example
+/.DS_Store
+/.idea/
+/.vscode/
+
+# Python fixture tooling
+__pycache__/
+*.py[cod]
+
+# Local collaboration notes
+/.collab/
+/HANDOFF.md

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+
+build --incompatible_strict_action_env
+build --sandbox_default_allow_network=false
+
+test --test_output=errors
+
+# Use the published, trusted standard-library proof pack.
+build:prechecked --define=checked=take
+
+# Recheck the logic and standard library from source.
+build:recheck --define=checked=off
+
+# Limit concurrent Bazel actions on smaller machines.
+build:small --jobs=1
+
+# Optional machine-specific settings.
+try-import %workspace%/.bazelrc.local

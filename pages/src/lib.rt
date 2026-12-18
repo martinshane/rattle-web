@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! HTML rendering for the Rattle website starter.
+
+#![targets("x86_64-linux")]
+
+pub mod html;
+
+pub use html::Html;

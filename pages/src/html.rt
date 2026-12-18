@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Escape UTF-8 text for insertion into an HTML text node.
+//!
+//! The dynamic text is surrounded by fixed markup.
+//! Attribute, JavaScript, CSS and URL contexts are outside this API.
+
+use std::marker::Model;
+
+#[total]
+fn emit(out: &mut Vec<u8>, b: u8)
+    ensures exact { out.new ≡ out.old ++ specs.token b }
+    ensures cost { length out.new ≤ length out.old + 6 }
+{
+    match b {
+        b'&' => out.extend_from_bytes(b"&amp;"),
+        b'<' => out.extend_from_bytes(b"&lt;"),
+        b'>' => out.extend_from_bytes(b"&gt;"),
+        b'"' => out.extend_from_bytes(b"&quot;"),
+        b'\'' => out.extend_from_bytes(b"&#39;"),
+        _ => out.push(b),
+    }
+}
+
+/// Encode text for an HTML text node.
+///
+/// The output expands by at most six bytes per input byte.
+#[total]
+pub fn escape(s: &str) -> Vec<u8>
+    ensures exact { result ≡ specs.escape s.now }
+    ensures input { specs.IsUtf8 s.now }
+    ensures bound { length result ≤ 6 * length s.now }
+    ensures safe { specs.SafeText result }
+{
+    let mut out = Vec::new();
+
+    for &b in s.as_bytes() {
+        emit(&mut out, b);
+    }
+
+    out
+}
+
+/// HTML constructed by one of the reviewed renderers.
+#[derive(Drop)]
+pub struct Html {
+    bytes: Vec<u8>,
+    ghost valid: { specs.Page bytes },
+}
+
+impl Model for Html {
+    ghost Value = { List ℕ };
+    ghost Html = { λ bytes. bytes };
+}
+
+impl Html {
+    /// Render the echo example.
+    #[total]
+    pub fn echo(s: &str) -> Html
+        ensures { result ≡ specs.echo s.now }
+    {
+        let body = escape(s);
+        let mut bytes = Vec::new();
+
+        bytes.extend_from_bytes(b"<p>");
+        bytes.extend_from_bytes(body.as_slice());
+        bytes.extend_from_bytes(b"</p>");
+
+        Html { bytes }
+    }
+
+    /// Return the rendered bytes with their page invariant.
+    #[total]
+    pub fn as_bytes(&self) -> &[u8]
+        ensures same { result.now ≡ self.now }
+        ensures page { specs.Page result.now }
+    {
+        self.bytes.as_slice()
+    }
+}
+
+#[test]
+fn empty_text() {
+    let got = escape("");
+    assert!(got.as_slice().is_empty());
+}
+
+#[test]
+fn ordinary_text() {
+    let got = escape("Hello, Rattle!");
+    assert!(got.as_slice() == "Hello, Rattle!".as_bytes());
+}
+
+#[test]
+fn five_special_characters() {
+    let got = escape("&<>\"'");
+    assert!(got.as_slice() == "&amp;&lt;&gt;&quot;&#39;".as_bytes());
+}
+
+#[test]
+fn utf8_passthrough() {
+    let got = escape("café 東京");
+    assert!(got.as_slice() == "café 東京".as_bytes());
+}
+
+#[test]
+fn mixed_text() {
+    let got = escape("東京 < café & tea");
+    assert!(got.as_slice() == "東京 &lt; café &amp; tea".as_bytes());
+}
+
+#[test]
+fn entity_looking_text() {
+    let got = escape("&lt;script&gt;");
+    assert!(got.as_slice() == "&amp;lt;script&amp;gt;".as_bytes());
+}
+
+#[test]
+fn markup_is_text() {
+    let got = escape("<script>alert('x')</script>");
+    assert!(
+        got.as_slice() ==
+        "&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;".as_bytes()
+    );
+}
+
+#[test]
+fn echo_has_fixed_markup() {
+    let page = Html::echo("<hello>");
+    assert!(page.as_bytes() == "<p>&lt;hello&gt;</p>".as_bytes());
+}

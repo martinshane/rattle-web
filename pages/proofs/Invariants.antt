@@ -1,0 +1,17 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.pages.crate.given use html-escape-given
+from Rattle.pages.specs use escape
+from RattleGenerated.Prelude use
+    length, ◌++◌, ◌+◌, ◌*◌, ◌≡◌, ◌≤◌
+
+abbrev pub html-escape {𝓁} : html-escape-given {𝓁, _}
+html-escape = record {
+  loop-b = λ now.
+      (now.out ++ escape now.b-iterator ≡ escape now.args.s.now)
+      × (length now.out + 6 * length now.b-iterator
+         ≤ 6 * length now.args.s.now);
+}

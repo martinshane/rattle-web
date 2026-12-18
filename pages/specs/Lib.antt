@@ -1,0 +1,68 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The exact HTML text encoding and the permitted rendered pages.
+
+from RattleGenerated.Prelude use
+    List, [], cond, eqb, take, ℕ, ⊤,
+    ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+
+pub from Rattle.core.specs.Text.Utf8 use IsUtf8
+
+-- &, <, >, double quote, single quote.
+-- Every other byte is preserved.
+
+abbrev pub token : ℕ → List ℕ
+token b =
+    cond (eqb b 38) [ 38, 97, 109, 112, 59 ] (
+    cond (eqb b 60) [ 38, 108, 116, 59 ] (
+    cond (eqb b 62) [ 38, 103, 116, 59 ] (
+    cond (eqb b 34) [ 38, 113, 117, 111, 116, 59 ] (
+    cond (eqb b 39) [ 38, 35, 51, 57, 59 ] [ b ]))))
+
+abbrev pub escape : List ℕ → List ℕ
+escape [] = []
+escape (b ∷ rest) = token b ++ escape rest
+
+-- The bytes immediately after an ampersand must start with
+-- amp;, lt;, gt;, quot; or #39;.
+
+abbrev pub EntityTail : List ℕ → Type 0
+EntityTail rest =
+    (take 4 rest ≡ [ 97, 109, 112, 59 ])
+    ⊎ (take 3 rest ≡ [ 108, 116, 59 ])
+    ⊎ (take 3 rest ≡ [ 103, 116, 59 ])
+    ⊎ (take 5 rest ≡ [ 113, 117, 111, 116, 59 ])
+    ⊎ (take 4 rest ≡ [ 35, 51, 57, 59 ])
+
+-- Inspect every suffix, including suffixes after an ampersand.
+
+abbrev pub SafeText : List ℕ → Type 0
+SafeText [] = ⊤
+SafeText (b ∷ rest) =
+    (b ≢ 60)
+    × (b ≢ 62)
+    × (b ≢ 34)
+    × (b ≢ 39)
+    × (b ≡ 38 → EntityTail rest)
+    × SafeText rest
+
+-- The proposition to prove by induction in session 2.
+
+abbrev pub EscapesSafely : Type 0
+EscapesSafely = (xs : List ℕ) → SafeText (escape xs)
+
+-- The echo template is exactly <p> followed by escaped text
+-- followed by </p>.
+
+abbrev pub echo : List ℕ → List ℕ
+echo xs =
+    [ 60, 112, 62 ]
+    ++ escape xs
+    ++ [ 60, 47, 112, 62 ]
+
+-- The first permitted HTML document.
+-- Extend this definition when additional reviewed templates land.
+
+abbrev pub Page : List ℕ → Type 0
+Page output =
+    (xs : List ℕ) × IsUtf8 xs × (output ≡ echo xs)

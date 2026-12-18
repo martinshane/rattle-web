@@ -1,0 +1,379 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A bounded, deliberately restricted HTTP/1.1 request-head grammar.
+-- Input is exactly one complete request head, including its final CRLF.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, None, Some, Result, Ok, Err,
+    [], cond, drop, eqb, false, leb, length, ltb, not, true, ℕ,
+    ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌*◌, ◌∷◌
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.core.specs.Text.Char use
+    eq_ignore_ascii_case, is_ascii_alphanumeric,
+    is_ascii_control, is_ascii_digit, is_ascii_graphic
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Sequences.Search use starts_with, ends_with
+from Rattle.std.specs.System.Net use hex_value
+from std.List use reverse
+from text.TextBytes use bytes
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub max_head : ℕ
+max_head = 8192
+
+abbrev pub max_target : ℕ
+max_target = 2048
+
+abbrev pub max_fields : ℕ
+max_fields = 32
+
+abbrev pub max_query : ℕ
+max_query = 512
+
+pub data Reason : Type 0 where
+  HeadTooLarge : Reason
+  BadFraming : Reason
+  BadRequestLine : Reason
+  BadMethod : Reason
+  BadVersion : Reason
+  TargetTooLong : Reason
+  BadPath : Reason
+  BadQuery : Reason
+  BadUtf8 : Reason
+  QueryTooLong : Reason
+  TooManyHeaders : Reason
+  BadHeader : Reason
+  MissingHost : Reason
+  DuplicateHost : Reason
+  BadHost : Reason
+  TransferEncoding : Reason
+  BadLength : Reason
+  DuplicateLength : Reason
+  TrailingBytes : Reason
+
+pub data Route : Type 0 where
+  Home : Route
+  Echo : Bytes → Route
+  Style : Route
+  Logo : Route
+  Health : Route
+  Missing : Route
+
+pub data Decision : Type 0 where
+  Accept : Route → Decision
+  Reject : Reason → Decision
+
+-- Generic byte-list operations.
+
+abbrev pub same : Bytes → Bytes → Bool
+same = list_eq eqb
+
+abbrev pub same_name : Bytes → Bytes → Bool
+same_name = list_eq eq_ignore_ascii_case
+
+abbrev pub empty : Bytes → Bool
+empty [] = true
+empty (_ ∷ _) = false
+
+abbrev pub every : {A : Type 0} → (A → Bool) → List A → Bool
+every _ [] = true
+every f (x ∷ xs) = f x && every f xs
+
+abbrev pub contains : ℕ → Bytes → Bool
+contains _ [] = false
+contains b (x ∷ xs) = eqb b x || contains b xs
+
+-- Split once, omitting the separator.
+
+abbrev pub cut : ℕ → Bytes → Option (Bytes × Bytes)
+cut _ [] = None
+cut sep (x ∷ xs) =
+    cond (eqb x sep) (Some ([], xs)) (
+      elim (cut sep xs) [
+        None ↦ None
+      | Some p ↦ Some (x ∷ p.0, p.1)
+      ])
+
+-- Split everywhere, preserving empty components.
+
+abbrev pub prepend_first : ℕ → List Bytes → List Bytes
+prepend_first b [] = [ [ b ] ]
+prepend_first b (x ∷ xs) = (b ∷ x) ∷ xs
+
+abbrev pub parts : ℕ → Bytes → List Bytes
+parts _ [] = [ [] ]
+parts sep (x ∷ xs) =
+    cond (eqb x sep)
+      ([] ∷ parts sep xs)
+      (prepend_first x (parts sep xs))
+
+-- Accept CRLF only. Reject a bare LF anywhere before the CR.
+
+abbrev pub line : Bytes → Option (Bytes × Bytes)
+line input =
+    elim (cut 13 input) [
+      None ↦ None
+    | Some p ↦
+        cond (not (contains 10 p.0) && starts_with eqb p.1 [ 10 ])
+          (Some (p.0, drop 1 p.1))
+          None
+    ]
+
+-- Horizontal whitespace around a field value.
+
+abbrev pub ows : ℕ → Bool
+ows b = eqb b 32 || eqb b 9
+
+abbrev pub left_trim : Bytes → Bytes
+left_trim [] = []
+left_trim (b ∷ rest) =
+    cond (ows b) (left_trim rest) (b ∷ rest)
+
+abbrev pub trim : Bytes → Bytes
+trim xs = reverse (left_trim (reverse (left_trim xs)))
+
+-- Restricted hostname and port grammar.
+-- Hostnames use ASCII labels of 1..63 characters.
+-- Leading and trailing hyphens are rejected.
+-- Bracketed IPv6 literals are outside this version.
+
+abbrev pub host_char : ℕ → Bool
+host_char b = is_ascii_alphanumeric b || eqb b 45
+
+abbrev pub host_label : Bytes → Bool
+host_label xs =
+    not (empty xs)
+    && leb (length xs) 63
+    && every host_char xs
+    && not (starts_with eqb xs [ 45 ])
+    && not (ends_with eqb xs [ 45 ])
+
+abbrev pub hostname : Bytes → Bool
+hostname xs =
+    leb (length xs) 253 && every host_label (parts 46 xs)
+
+abbrev pub decimal : ℕ → Bytes → ℕ
+decimal n [] = n
+decimal n (b ∷ rest) = decimal (n * 10 + (b - 48)) rest
+
+abbrev pub port : Bytes → Bool
+port xs =
+    not (empty xs)
+    && leb (length xs) 5
+    && every is_ascii_digit xs
+    && ltb 0 (decimal 0 xs)
+    && leb (decimal 0 xs) 65535
+
+abbrev pub valid_host : Bytes → Bool
+valid_host xs =
+    elim (cut 58 xs) [
+      None ↦ hostname xs
+    | Some p ↦ hostname p.0 && port p.1
+    ]
+
+-- HTTP field names and field values.
+
+abbrev pub field_char : ℕ → Bool
+field_char b =
+    is_ascii_alphanumeric b
+    || contains b (bytes "!#$%&'*+-.^_`|~")
+
+abbrev pub value_char : ℕ → Bool
+value_char b = ows b || is_ascii_graphic b
+
+-- The state remembers whether Host and Content-Length have appeared.
+
+abbrev pub FieldResult : Type 0
+FieldResult = Result (Bool × Bool) Reason
+
+abbrev pub classify :
+    Bool → Bool → Bytes → Bytes → FieldResult
+classify host_seen length_seen name value =
+    cond (same_name name (bytes "host"))
+      (cond host_seen
+        (Err DuplicateHost)
+        (cond (valid_host value)
+          (Ok (true, length_seen))
+          (Err BadHost)))
+      (cond (same_name name (bytes "transfer-encoding"))
+        (Err TransferEncoding)
+        (cond (same_name name (bytes "content-length"))
+          (cond length_seen
+            (Err DuplicateLength)
+            (cond (same value (bytes "0"))
+              (Ok (host_seen, true))
+              (Err BadLength)))
+          (Ok (host_seen, length_seen))))
+
+abbrev pub field : Bool → Bool → Bytes → FieldResult
+field host_seen length_seen row =
+    elim (cut 58 row) [
+      None ↦ Err BadHeader
+    | Some p ↦
+        cond (not (empty p.0)
+              && every field_char p.0
+              && every value_char p.1)
+          (classify host_seen length_seen p.0 (trim p.1))
+          (Err BadHeader)
+    ]
+
+-- Accepted paths have no empty, dot or dot-dot components.
+-- Percent encoding is confined to the query value.
+
+abbrev pub path_char : ℕ → Bool
+path_char b =
+    is_ascii_alphanumeric b || contains b (bytes "-._~")
+
+abbrev pub segment : Bytes → Bool
+segment xs =
+    not (empty xs)
+    && not (same xs (bytes "."))
+    && not (same xs (bytes ".."))
+    && every path_char xs
+
+abbrev pub valid_path : Bytes → Bool
+valid_path xs =
+    same xs (bytes "/")
+    || (starts_with eqb xs [ 47 ]
+        && every segment (parts 47 (drop 1 xs)))
+
+-- application/x-www-form-urlencoded value decoding.
+-- The ordinary alphabet is intentionally small.
+-- The decoder consumes each percent escape exactly once.
+
+pub data DecodeMode : Type 0 where
+  Plain : DecodeMode
+  FirstHex : DecodeMode
+  SecondHex : ℕ → DecodeMode
+
+abbrev pub prepend_byte : ℕ → Option Bytes → Option Bytes
+prepend_byte _ None = None
+prepend_byte b (Some xs) = Some (b ∷ xs)
+
+abbrev pub query_char : ℕ → Bool
+query_char b =
+    is_ascii_alphanumeric b || contains b (bytes "-._*~+")
+
+abbrev pub decode : DecodeMode → Bytes → Option Bytes
+decode Plain [] = Some []
+decode FirstHex [] = None
+decode (SecondHex _) [] = None
+decode Plain (b ∷ rest) =
+    cond (eqb b 37)
+      (decode FirstHex rest)
+      (cond (query_char b)
+        (prepend_byte (cond (eqb b 43) 32 b) (decode Plain rest))
+        None)
+decode FirstHex (b ∷ rest) =
+    elim (hex_value b) [
+      None ↦ None
+    | Some high ↦ decode (SecondHex high) rest
+    ]
+decode (SecondHex high) (b ∷ rest) =
+    elim (hex_value b) [
+      None ↦ None
+    | Some low ↦ prepend_byte (high * 16 + low) (decode Plain rest)
+    ]
+
+abbrev pub text_byte : ℕ → Bool
+text_byte b = not (is_ascii_control b)
+
+abbrev pub echo_query : Bytes → Decision
+echo_query query =
+    cond (starts_with eqb query (bytes "q="))
+      (elim (decode Plain (drop 2 query)) [
+        None ↦ Reject BadQuery
+      | Some value ↦
+          cond (ltb max_query (length value))
+            (Reject QueryTooLong)
+            (cond (is_utf8 value)
+              (cond (every text_byte value)
+                (Accept (Echo value))
+                (Reject BadQuery))
+              (Reject BadUtf8))
+      ])
+      (Reject BadQuery)
+
+-- Exact routes.
+
+abbrev pub without_query : Bytes → Decision
+without_query path =
+    cond (not (valid_path path)) (Reject BadPath) (
+    cond (same path (bytes "/")) (Accept Home) (
+    cond (same path (bytes "/echo")) (Reject BadQuery) (
+    cond (same path (bytes "/style.css")) (Accept Style) (
+    cond (same path (bytes "/logo.svg")) (Accept Logo) (
+    cond (same path (bytes "/healthz")) (Accept Health)
+      (Accept Missing))))))
+
+abbrev pub target : Bytes → Decision
+target raw =
+    cond (ltb max_target (length raw)) (Reject TargetTooLong) (
+      elim (cut 63 raw) [
+        None ↦ without_query raw
+      | Some p ↦
+          cond (not (valid_path p.0)) (Reject BadPath) (
+            cond (same p.0 (bytes "/echo"))
+              (echo_query p.1)
+              (Reject BadQuery))
+      ])
+
+-- Exactly two spaces separate the three request-line components.
+
+abbrev pub request_parts : List Bytes → Decision
+request_parts (verb ∷ raw ∷ version ∷ []) =
+    cond (not (same verb (bytes "GET"))) (Reject BadMethod) (
+      cond (not (same version (bytes "HTTP/1.1"))) (Reject BadVersion)
+        (target raw))
+request_parts _ = Reject BadRequestLine
+
+abbrev pub request_line : Bytes → Decision
+request_line row = request_parts (parts 32 row)
+
+-- No bytes may remain after the empty terminating line.
+
+abbrev pub finish : Bool → Bytes → Route → Decision
+finish host_seen suffix route =
+    cond (not (empty suffix)) (Reject TrailingBytes) (
+      cond host_seen (Accept route) (Reject MissingHost))
+
+-- The decreasing fuel counts remaining permitted fields.
+-- The empty terminating line does not consume a field.
+
+abbrev pub headers : ℕ → Bool → Bool → Bytes → Route → Decision
+headers zero host_seen _ rest route =
+    elim (line rest) [
+      None ↦ Reject BadFraming
+    | Some p ↦
+        cond (empty p.0)
+          (finish host_seen p.1 route)
+          (Reject TooManyHeaders)
+    ]
+headers (suc room) host_seen length_seen rest route =
+    elim (line rest) [
+      None ↦ Reject BadFraming
+    | Some p ↦
+        cond (empty p.0)
+          (finish host_seen p.1 route)
+          (elim (field host_seen length_seen p.0) [
+            Err reason ↦ Reject reason
+          | Ok state ↦ headers room state.0 state.1 p.1 route
+          ])
+    ]
+
+abbrev pub after_request : Decision → Bytes → Decision
+after_request (Reject reason) _ = Reject reason
+after_request (Accept route) rest =
+    headers max_fields false false rest route
+
+abbrev pub parse_head : Bytes → Decision
+parse_head input =
+    cond (ltb max_head (length input))
+      (Reject HeadTooLarge)
+      (elim (line input) [
+        None ↦ Reject BadFraming
+      | Some p ↦ after_request (request_line p.0) p.1
+      ])

@@ -1,0 +1,12 @@
+.git
+.collab
+HANDOFF.md
+.bazelrc.local
+bazel-*
+.env
+.env.*
+.DS_Store
+.idea
+.vscode
+**/__pycache__
+**/*.pyc
