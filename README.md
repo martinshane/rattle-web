@@ -125,6 +125,9 @@ These targets are under development and may report unresolved goals.
 
 The planned compiler image will contain a pinned Rattle checkout,
 its compiler, Bazel and upstream's prechecked logic and library proofs.
+Its build recipe and provenance live in a separate repo,
+[`martinshane/rattle-toolchain`](https://github.com/martinshane/rattle-toolchain),
+so the rest of the Rattle library series can share it.
 
 The intended development command is:
 
