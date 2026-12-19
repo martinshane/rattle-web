@@ -3,7 +3,25 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Escape
+
 from Rattle.core.specs.Lemmas.Auto use auto
-from std.List use append-nil, append_assoc
+from Rattle.pages.crate.needs use html-escape-returns-clause-safe-goal
+from Rattle.pages.crate.proofs.Escape use escape-safe
+from Rattle.pages.specs use SafeText, escape
+from std.List use append-nil, append_assoc, ◌++◌
+from std.Logic use Lift
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+pub html-escape-returns-clause-safe {𝓁} :
+    html-escape-returns-clause-safe-goal {𝓁}
+html-escape-returns-clause-safe known =
+    let now = known.loop-b in
+    let ended = (rw known.in-None.is at known.next.ensures.value).lower in
+    let same : escape known.args.s.now ≡ now.out =
+        sym now.invariant.0
+        ∙ ap (λ rest. now.out ++ escape rest) ended.0
+        ∙ append-nil now.out in
+    subst SafeText same (escape-safe known.args.s.now)

@@ -1,0 +1,108 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Structural safety of the HTML text encoding.
+
+from Prim.Native.Nat use ℕ
+from Rattle.pages.specs use EntityTail, SafeText, escape, token
+from native.Bool use eqb, eqb-eq-false_iff
+from std.Bool use Bool, cond, false, true, true≢false, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use refl, ◌≡◌
+
+-- A computable check for the literal bytes after an ampersand.
+
+abbrev special : List ℕ → Bool
+special [] = false
+special (b ∷ xs) =
+    eqb b 60 || eqb b 62 || eqb b 34 || eqb b 39 || eqb b 38 || special xs
+
+-- If the disjunction is false, every test was false.
+
+clear : (a b c d e f : Bool)
+    → (a || b || c || d || e || f) ≡ false
+    → (a ≡ false)
+      × (b ≡ false)
+      × (c ≡ false)
+      × (d ≡ false)
+      × (e ≡ false)
+      × (f ≡ false)
+clear true _ _ _ _ _ h = absurd (true≢false h)
+clear false true _ _ _ _ h = absurd (true≢false h)
+clear false false true _ _ _ h = absurd (true≢false h)
+clear false false false true _ _ h = absurd (true≢false h)
+clear false false false false true _ h = absurd (true≢false h)
+clear false false false false false _ h =
+    (refl, refl, refl, refl, refl, h)
+
+-- Ordinary literal bytes preserve the safety of the suffix.
+
+plain : (xs ys : List ℕ)
+    → special xs ≡ false
+    → SafeText ys
+    → SafeText (xs ++ ys)
+plain [] _ _ ok = ok
+plain (b ∷ xs) ys h ok =
+    let checks = clear
+          (eqb b 60) (eqb b 62) (eqb b 34)
+          (eqb b 39) (eqb b 38) (special xs) h in
+    ((eqb-eq-false_iff b 60).0 checks.0,
+      (eqb-eq-false_iff b 62).0 checks.1,
+      (eqb-eq-false_iff b 34).0 checks.2,
+      (eqb-eq-false_iff b 39).0 checks.3,
+      λ same. absurd ((eqb-eq-false_iff b 38).0 checks.4 same),
+      plain xs ys checks.5 ok)
+
+-- One conditional in token.
+-- On a hit, the ampersand has the supplied entity witness.
+-- On a miss, the continuation learns that b differs from k.
+
+branch : (b k : ℕ) (tail fallback ys : List ℕ)
+    → EntityTail (tail ++ ys)
+    → special tail ≡ false
+    → SafeText ys
+    → (b ≢ k → SafeText (fallback ++ ys))
+    → SafeText (cond (eqb b k) (38 ∷ tail) fallback ++ ys)
+branch b k tail fallback ys entity clean ok miss =
+    by_test (eqb b k) refl
+  where
+    by_test : (test : Bool)
+        → eqb b k ≡ test
+        → SafeText (cond test (38 ∷ tail) fallback ++ ys)
+    by_test true _ =
+        ((eqb-eq-false_iff 38 60).0 refl,
+          (eqb-eq-false_iff 38 62).0 refl,
+          (eqb-eq-false_iff 38 34).0 refl,
+          (eqb-eq-false_iff 38 39).0 refl,
+          λ _. entity,
+          plain tail ys clean ok)
+    by_test false differs =
+        miss ((eqb-eq-false_iff b k).0 differs)
+
+-- Each token preserves safety for every already safe suffix.
+
+token-safe : (b : ℕ) (ys : List ℕ)
+    → SafeText ys
+    → SafeText (token b ++ ys)
+token-safe b ys ok =
+    let a : List ℕ = [ 97, 109, 112, 59 ] in
+    let l : List ℕ = [ 108, 116, 59 ] in
+    let g : List ℕ = [ 103, 116, 59 ] in
+    let q : List ℕ = [ 113, 117, 111, 116, 59 ] in
+    let p : List ℕ = [ 35, 51, 57, 59 ] in
+    let t39 = cond (eqb b 39) (38 ∷ p) [ b ] in
+    let t34 = cond (eqb b 34) (38 ∷ q) t39 in
+    let t62 = cond (eqb b 62) (38 ∷ g) t34 in
+    let t60 = cond (eqb b 60) (38 ∷ l) t62 in
+    branch b 38 a t60 ys (inl refl) refl ok λ na.
+      branch b 60 l t62 ys (inr (inl refl)) refl ok λ nl.
+        branch b 62 g t34 ys (inr (inr (inl refl))) refl ok λ ng.
+          branch b 34 q t39 ys (inr (inr (inr (inl refl)))) refl ok λ nq.
+            branch b 39 p [ b ] ys (inr (inr (inr (inr refl)))) refl ok λ np.
+              (nl, ng, nq, np, λ same. absurd (na same), ok)
+
+-- The structural property holds for every input list.
+
+pub escape-safe : (xs : List ℕ) → SafeText (escape xs)
+escape-safe [] = tt
+escape-safe (b ∷ xs) = token-safe b (escape xs) (escape-safe xs)

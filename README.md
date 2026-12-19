@@ -6,10 +6,12 @@ Anthropic's experimental verified systems programming language.
 The goal is to make it possible to build a small website in Rattle
 with formally verified HTTP request parsing and HTML text escaping.
 
-> **Work in progress.** The initial specifications and renderer are
-> being developed. No application proofs have been completed, the
-> server is not implemented, and the compiler image has not been
-> published.
+> **Work in progress.** The HTML escaping renderer is proven (Rattle
+> built from upstream rev `3237c149`): its output matches the reference
+> encoding exactly, and user text in an HTML text node provably contains
+> no raw `<`, `>`, `"` or `'` and no `&` outside the five entities.
+> The HTTP parser and server are not implemented yet, and the compiler
+> image has not been published.
 
 ## What this project will demonstrate
 
@@ -29,7 +31,7 @@ Rattle lets programmers write contracts alongside their code and
 prove those contracts using AnTT.
 
 For example, the HTML renderer in this repository has the following
-proposed contract.
+contract, which the build proves.
 
 ```rattle
 #[total]
@@ -52,9 +54,15 @@ The reference function specifies the output for each input byte.
 
 Every other input byte is preserved.
 
-The planned proof establishes exact agreement with this encoding,
+The proof establishes exact agreement with this encoding,
 a sixfold upper bound on output length, and a separate property
-describing permitted entity sequences.
+describing permitted entity sequences (`SafeText`, proved by induction
+in [`pages/proofs/Escape.antt`](pages/proofs/Escape.antt)).
+[MUTATIONS.md](MUTATIONS.md) lists deliberate bugs the build rejects.
+
+"Proven" means the library's theorem checks: the contracts hold for the
+compiled intermediate representation (MIR). A whole-program verdict
+comes with the server executable.
 
 The renderer is designed for HTML text nodes. HTML attributes,
 JavaScript, CSS and URL contexts are outside the escaping contract.
@@ -63,9 +71,10 @@ JavaScript, CSS and URL contexts are outside the escaping contract.
 
 | Component | Status |
 |---|---|
-| HTML escaping specification | Draft |
-| HTML renderer | Initial implementation |
-| HTML proofs | Pending |
+| HTML escaping specification | Written, accepted by the checker |
+| HTML renderer (`escape`, `Html::echo`) | Proven: exact output, 6x length bound, `SafeText` |
+| HTML tests | 8 of 8 pass |
+| Mutation tests | 3 deliberate bugs, each rejected by the build |
 | HTTP reference grammar | Draft |
 | HTTP parser | Planned |
 | TCP server | Planned |
