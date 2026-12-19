@@ -1,12 +1,15 @@
 # Mutation tests
 
-Each row breaks the `pages` or `http` crate on purpose and records what rejects the
-change. The original files were restored afterwards and
-the crate's `bazel build` (`//pages:pages` or `//http:http`) passed again.
+Each row changes the renderer, request parser or site on purpose and records
+what rejected the change. After the original files were restored, the
+corresponding build passed again.
 
 Compiler: Rattle built from source at upstream rev `3237c149` (x86-64
-Linux), upstream's default `checked=off`. Command for every row:
-`bazel build //pages:pages` (rows 1–3) or `bazel build //http:http` (rows 4–9).
+Linux), upstream's default `checked=off`. Build commands by group:
+
+- Rows 1–3: `bazel build //pages:pages`
+- Rows 4–9: `bazel build //http:http`
+- Rows 10–16: `bazel build --jobs=8 //site:site`
 
 | # | Change | Result | Rejected by |
 |---|---|---|---|
@@ -27,9 +30,10 @@ Linux), upstream's default `checked=off`. Command for every row:
 | 15 | `site/src/transport.rt`: request budget 5 s → 6 s | build fails | `transport-budget`, goal `returns` |
 | 16 | `site/src/transport.rt`: head room `8192 - used` → `8193 - used` | build fails | `transport-receive`, goal `returns-then-feed`: `length bytes ≤ 8192` |
 
-Row 3 is the important one: the code and its reference were changed
-together, consistently, so only the independent safety property could
-catch it. It did. The proof fails structurally (its case analysis no
+In row 3, the code and reference agreed on the same change. The separate
+`SafeText` rule still prohibited raw apostrophes. The [unit tests](pages/src/html.rt)
+also expect `&#39;`; this experiment records the build failure, not a test run
+against the changed files. The proof fails structurally (its case analysis no
 longer matches `token`) rather than by printing a counterexample, so the
 message names the proof line, not the offending byte:
 

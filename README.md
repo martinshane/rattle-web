@@ -10,6 +10,22 @@ embedded CSS and SVG, a health check and a custom 404 page.
 > known limitations and soundness issues. Do not use this starter
 > for production services.
 
+## How this was built
+
+Shane Martin chose to build a website starter and asked for a prebuilt
+compiler so people could try it without bootstrapping Rattle. The Docker
+build pulls the compiler from a separate, reusable
+[toolchain image](https://github.com/martinshane/rattle-toolchain).
+Claude and Codex contributed code, proofs and test automation.
+
+**What if the code and the reference make the same mistake?** In
+[mutation 3](MUTATIONS.md), both the renderer and the reference encoding
+were changed to leave apostrophes unescaped. They still agreed, but the
+separate [proof of the `SafeText` rule](pages/proofs/Escape.antt) no longer
+type-checked. Restoring the original files brought the build back to green.
+This checks a rule for HTML text nodes, not every way a browser can
+interpret input.
+
 ## What is verified?
 
 The parser returns exactly the decision specified by the

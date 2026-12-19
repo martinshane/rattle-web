@@ -30,7 +30,7 @@ byte-identical to the native build above (SHA-256 `74fb76a6…0676`). See
 | Layers | 1 layer, 774,451 bytes compressed: `/site` + `/licenses/` (500 license/notice files) |
 | Runtime config | `Entrypoint ["/site"]`, `User 65532:65532`, `PORT=8080`, exposes `8080/tcp` |
 | Built from | rattle-web `8d71f55`, toolchain `sha256:31c9d8cc…e137` |
-| Where it lives | OCI layout kept by the maintainer; not pushed to any registry yet |
+| Where it lives | Pushed privately as `ghcr.io/martinshane/rattle-web:v0.1` |
 
 One build-only difference: kaniko has no per-step network sandbox, so the
 staged build context drops `--network=none` from the `RUN bash tests/curl.sh`
@@ -143,10 +143,10 @@ The HTML text encoding contract does not cover:
 
 ### Reference grammar
 
-The draft grammar is in
+The reference grammar is in
 [`http/specs/Lib.antt`](../http/specs/Lib.antt).
 
-The intended parser theorem establishes agreement with `parse_head`,
+The checked parser theorem establishes agreement with `parse_head`,
 including the selected route, decoded query bytes and rejection reason.
 
 The grammar operates on exactly one complete request head.
@@ -190,7 +190,7 @@ oversized decoded values are rejected.
 
 ### Framing and connection handling
 
-The planned transport reads through the first complete request head.
+The transport reads through the first complete request head.
 It passes exactly that prefix to the parser, serves at most one
 request, and closes the connection.
 
@@ -249,7 +249,7 @@ Socket behavior is covered by integration tests (`tests/curl.sh`).
 
 ## Static assets
 
-Stylesheets and SVG images will be compiled into the application.
+The build embeds the stylesheet and SVG logo in the application.
 
 The initial design performs no runtime path resolution for static
 assets. The HTTP route selects a fixed embedded asset.
@@ -298,21 +298,9 @@ build may remain after a later failure.
 
 ### Negative verification tests
 
-The verification process should reject deliberate implementation
-changes that violate the published contracts.
-
-Planned checks include:
-
-- Return the input unchanged instead of escaping it.
-- Omit the apostrophe encoding.
-- Emit an incomplete ampersand entity.
-- Alter the echo template's closing markup.
-- Accept a duplicate Host field.
-- Accept a nonzero Content-Length.
-- Decode a percent escape twice.
-- Return an incorrect response length.
-
-These mutations belong in disposable verification tests.
+The [mutation log](../MUTATIONS.md) records 16 deliberate changes and the
+proof or build check that rejected each one. These runs show what the
+checks caught in those cases, not that every possible error is detectable.
 
 ## Trusted base
 
