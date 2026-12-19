@@ -17,12 +17,12 @@ from source at upstream `3237c1496bb7566637d2bacf51c67d8c984d4e56`,
 | Mutations | 16 deliberate bugs rejected (MUTATIONS.md) |
 
 The site container image was built on 2026-12-19 with kaniko (no Docker
-daemon) from the checked-in `Dockerfile`, `FROM` the private toolchain image
+daemon) from the checked-in `Dockerfile`, `FROM` the toolchain image
 pinned by digest, with `PROOFS=recheck`. The executable inside the image is
 byte-identical to the native build above (SHA-256 `74fb76a6…0676`). See
 "Site image" below and the release evidence table.
 
-## Site image (2026-12-19, private, not published)
+## Site image (2026-12-19; pushed privately as `ghcr.io/martinshane/rattle-web:v0.1`)
 
 | Field | Value |
 |---|---|
@@ -58,7 +58,7 @@ panel; nothing executes.
 | Bazel | `9.3.1` |
 | Rust bootstrap | `nightly-2026-08-15` |
 | Target | `x86_64-linux` |
-| Toolchain image | `ghcr.io/martinshane/rattle-toolchain:3237c1496bb7566637d2bacf51c67d8c984d4e56` (private) |
+| Toolchain image | `ghcr.io/martinshane/rattle-toolchain:3237c1496bb7566637d2bacf51c67d8c984d4e56` (public) |
 | Toolchain image digest | `sha256:31c9d8ccd5b2340cdeeaab08a767a8aa426a063632bd0c123c2c7d358234e137` |
 | Compiler executable SHA-256 | `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0` |
 | Checked proof archive SHA-256 | `5e7eba556b6e8ea40790132df99c77328b25a58ea0beb02f2bbf1f9613d0f785` |

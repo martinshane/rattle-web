@@ -66,7 +66,7 @@ Content-Type and Connection header.
 | Server executable (`//site:site`) | Whole-program verdict passed: `#[unconfined] #[never_panics] main`, no axioms, no foreign code; static-pie binary |
 | Socket integration tests | Pass on native x86-64 Linux (`tests/curl.sh`): every route, 400/404, POST, all 50 fixtures over a real socket incl. oversized heads, split delimiter, slow-client deadline (closed after 5.0 s), recovery |
 | Negative verification tests | 16 mutations rejected; see [MUTATIONS.md](MUTATIONS.md) |
-| Container images | Built 2026-12-19 with kaniko from this Dockerfile, FROM the toolchain image pinned by digest; in-image proof recheck, tests and socket tests pass; runtime smoke test passes. Both images are PRIVATE and not yet published |
+| Container images | Built 2026-12-19 with kaniko from this Dockerfile, FROM the toolchain image pinned by digest; in-image proof recheck, tests and socket tests pass; runtime smoke test passes. The toolchain image is public on ghcr.io; the site image is pushed privately (`ghcr.io/martinshane/rattle-web:v0.1`) |
 
 All results were obtained with upstream `3237c149` built from source,
 with prechecked proofs disabled (`checked=off`).
@@ -80,10 +80,9 @@ The build target is x86-64 Linux.
 
 The container build uses a prebuilt Rattle compiler from the companion
 [rattle-toolchain](https://github.com/martinshane/rattle-toolchain)
-project. Its image is built but still private, so for now build it
-locally using that repository's instructions.
-
-From a parent folder containing both repositories:
+project. Its image is published on ghcr.io, so `docker build` below pulls
+it automatically (about 1.2 GB). To build the compiler image yourself
+instead, from a parent folder containing both repositories:
 
 ```bash
 cd rattle-toolchain
