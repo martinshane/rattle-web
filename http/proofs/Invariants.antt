@@ -1,0 +1,147 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.http.crate.given use
+    query-decode-given, query-clean-given,
+    request-path_chars-given, request-segments-given,
+    fields-left-given, fields-right-given,
+    fields-same_name-given, fields-host_chars-given,
+    fields-labels-given, fields-port-given,
+    fields-field_chars-given, fields-value_chars-given
+
+from Rattle.http.specs use
+    Bytes, Route, Plain, FirstHex, SecondHex,
+    decode, every, text_byte, path_char, segment, parts,
+    left_trim, same_name, host_char, host_label,
+    decimal, field_char, value_char, empty
+
+from Rattle.core.specs.Text.Char use is_ascii_digit
+from RattleOwnership.References use RefValue
+
+from RattleGenerated.Prelude use
+    Bool, Option, None, Some, false, length, ℕ, ⊤,
+    ◌++◌, ◌≡◌, ◌<◌, ◌≤◌
+
+from std.List use reverse
+
+-- A failed suffix invalidates the whole decoding.
+-- A successful suffix follows the bytes already emitted.
+
+abbrev pub ahead : Bytes → Option Bytes → Option Bytes
+ahead _ None = None
+ahead out (Some rest) = Some (out ++ rest)
+
+abbrev pub query-decode {𝓁} : query-decode-given {𝓁, _}
+query-decode = record {
+  loop-b = λ now.
+      (decode Plain now.args.input.now
+        ≡ ahead now.out (decode now.mode now.b-iterator))
+      × (elim now.mode [
+          | Plain ↦ ⊤
+          | FirstHex ↦ ⊤
+          | SecondHex high ↦ high < 16
+        ]);
+}
+
+abbrev pub query-clean {𝓁} : query-clean-given {𝓁, _}
+query-clean = record {
+  loop-b = λ now.
+      every text_byte now.args.input.now
+        ≡ every text_byte now.b-iterator;
+}
+
+abbrev pub request-path_chars {𝓁} : request-path_chars-given {𝓁, _}
+request-path_chars = record {
+  loop-b = λ now.
+      every path_char now.args.input.now
+        ≡ every path_char now.b-iterator;
+}
+
+abbrev pub request-segments {𝓁} : request-segments-given {𝓁, _}
+request-segments = record {
+  pieces = λ now.
+      every segment (parts 47 now.args.input.now)
+        ≡ every segment (parts 47 now.rest.now);
+  pieces-measure = λ now. length now.rest;
+}
+
+abbrev pub fields-left {𝓁} : fields-left-given {𝓁, _}
+fields-left = record {
+  strip = λ now.
+      left_trim now.args.input.now ≡ left_trim now.rest.now;
+  strip-measure = λ now. length now.rest;
+}
+
+abbrev pub fields-right {𝓁} : fields-right-given {𝓁, _}
+fields-right = record {
+  strip = λ now.
+      left_trim (reverse now.args.input.now)
+        ≡ left_trim (reverse now.rest.now);
+  strip-measure = λ now. length now.rest;
+}
+
+abbrev pub fields-same_name {𝓁} : fields-same_name-given {𝓁, _}
+fields-same_name = record {
+  compare = λ now.
+      same_name now.args.left.now now.args.right.now
+        ≡ same_name now.a.now now.b.now;
+  compare-measure = λ now. length now.a;
+}
+
+abbrev pub fields-host_chars {𝓁} : fields-host_chars-given {𝓁, _}
+fields-host_chars = record {
+  loop-b = λ now.
+      every host_char now.args.input.now
+        ≡ every host_char now.b-iterator;
+}
+
+abbrev pub fields-labels {𝓁} : fields-labels-given {𝓁, _}
+fields-labels = record {
+  pieces = λ now.
+      every host_label (parts 46 now.args.input.now)
+        ≡ every host_label (parts 46 now.rest.now);
+  pieces-measure = λ now. length now.rest;
+}
+
+-- At most five decimal digits are consumed.
+-- The implications give linear arithmetic bounds at each position.
+
+abbrev pub fields-port {𝓁} : fields-port-given {𝓁, _}
+fields-port = record {
+  loop-b = λ now.
+      (empty now.args.input.now ≡ false)
+      × (length now.args.input.now ≤ 5)
+      × (length now.b-iterator ≤ 5)
+      × (every is_ascii_digit now.args.input.now
+          ≡ every is_ascii_digit now.b-iterator)
+      × (decimal 0 now.args.input.now
+          ≡ decimal now.number now.b-iterator)
+      × (5 ≤ length now.b-iterator → now.number < 1)
+      × (4 ≤ length now.b-iterator → now.number < 10)
+      × (3 ≤ length now.b-iterator → now.number < 100)
+      × (2 ≤ length now.b-iterator → now.number < 1000)
+      × (1 ≤ length now.b-iterator → now.number < 10000)
+      × (now.number < 100000);
+}
+
+abbrev pub fields-field_chars {𝓁} : fields-field_chars-given {𝓁, _}
+fields-field_chars = record {
+  loop-b = λ now.
+      every field_char now.args.input.now
+        ≡ every field_char now.b-iterator;
+}
+
+abbrev pub fields-value_chars {𝓁} : fields-value_chars-given {𝓁, _}
+fields-value_chars = record {
+  loop-b = λ now.
+      every value_char now.args.input.now
+        ≡ every value_char now.b-iterator;
+}
+
+-- The recursive header parser consumes one field slot per call.
+
+abbrev pub more-size :
+    ℕ → Bool → Bool → RefValue Bytes → Route → ℕ
+more-size extra _ _ _ _ = extra

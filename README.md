@@ -10,8 +10,11 @@ with formally verified HTTP request parsing and HTML text escaping.
 > built from upstream rev `3237c149`): its output matches the reference
 > encoding exactly, and user text in an HTML text node provably contains
 > no raw `<`, `>`, `"` or `'` and no `&` outside the five entities.
-> The HTTP parser and server are not implemented yet, and the compiler
-> image has not been published.
+> The HTTP request-head parser is proven too: `parse_head` returns exactly
+> the decision (route, echo text or rejection reason) that the reference
+> grammar in `http/specs/Lib.antt` specifies, for every input. The TCP
+> server is not implemented yet, and the compiler image has not been
+> published.
 
 ## What this project will demonstrate
 
@@ -74,9 +77,10 @@ JavaScript, CSS and URL contexts are outside the escaping contract.
 | HTML escaping specification | Written, accepted by the checker |
 | HTML renderer (`escape`, `Html::echo`) | Proven: exact output, 6x length bound, `SafeText` |
 | HTML tests | 8 of 8 pass |
-| Mutation tests | 3 deliberate bugs, each rejected by the build |
-| HTTP reference grammar | Draft |
-| HTTP parser | Planned |
+| Mutation tests | 9 deliberate bugs, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
+| HTTP reference grammar | Written, accepted by the checker, used by proven code |
+| HTTP parser (`parse_head`, incl. routing and query decoding) | Proven: `result ≡ specs.parse_head input.now` |
+| HTTP tests | 50 of 50 pass (generated from `tests/fixtures/heads.py` by `tests/fixtures/generate.py`) |
 | TCP server | Planned |
 | Example website | Planned |
 | Prebuilt compiler image | Proposed |
@@ -156,9 +160,10 @@ still has to satisfy its own contracts.
 Use `--config=recheck` to check the upstream logic and library proofs
 from source using the selected compiler.
 
-## Planned HTTP subset
+## HTTP subset
 
-The first version will support one GET request per connection.
+The first version supports one GET request per connection. The parser
+below is proven; the server that uses it is still planned.
 
 | Limit | Value |
 |---|---:|

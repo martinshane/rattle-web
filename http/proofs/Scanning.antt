@@ -1,0 +1,57 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The list grammar and the byte search agree.
+
+from Rattle.http.specs use
+    Bytes, cut, contains, parts, empty, prepend_first,
+    request_parts, Reject, BadRequestLine, same_name
+
+from Rattle.std.specs.System.Path.Parts use Lacks
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, eqb, false,
+    length, true, ℕ, refl,
+    ◌++◌, ◌∷◌, ◌≡◌
+
+pub absent : (b : ℕ) (xs : Bytes) → Lacks b xs
+    → (cut b xs ≡ None)
+      × (contains b xs ≡ false)
+      × (parts b xs ≡ [ xs ])
+absent _ [] _ = (refl, refl, refl)
+absent b (x ∷ xs) h =
+    grind only (h.0, absent b xs h.1)
+
+pub present : (b : ℕ) (xs ys : Bytes) → Lacks b xs
+    → (cut b (xs ++ b ∷ ys) ≡ Some (xs, ys))
+      × (contains b (xs ++ b ∷ ys) ≡ true)
+      × (parts b (xs ++ b ∷ ys) ≡ xs ∷ parts b ys)
+present b [] ys _ = grind_qf
+present b (x ∷ xs) ys h =
+    grind only (h.0, present b xs ys h.1)
+
+pub empty_eq : (xs : Bytes) → eqb (length xs) 0 ≡ empty xs
+empty_eq [] = refl
+empty_eq (_ ∷ _) = grind_qf
+
+pub same_name_empty : (xs : Bytes) → same_name [] xs ≡ empty xs
+same_name_empty [] = refl
+same_name_empty (_ ∷ _) = refl
+
+-- A third separator gives at least four components.
+-- This also covers a trailing space and an empty fourth component.
+
+pub extra_space : (verb raw version rest : Bytes)
+    → request_parts (verb ∷ raw ∷ version ∷ parts 32 rest)
+        ≡ Reject BadRequestLine
+extra_space verb raw version [] = refl
+extra_space verb raw version (b ∷ xs) =
+    by_test (eqb b 32) (parts 32 xs)
+  where
+    by_test : (test : Bool) (later : List Bytes)
+        → request_parts
+            (verb ∷ raw ∷ version ∷
+              cond test ([] ∷ later) (prepend_first b later))
+          ≡ Reject BadRequestLine
+    by_test true _ = refl
+    by_test false [] = refl
+    by_test false (_ ∷ _) = refl

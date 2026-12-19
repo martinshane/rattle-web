@@ -1,0 +1,151 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Scanning
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, is_nil
+from Rattle.core.specs.Lemmas.Traits.CmpLists use nat_eq_is_eqb
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.core.specs.Sequences.Search use starts_with, ends_with
+
+from Rattle.http.crate.invariants use ahead
+from Rattle.http.crate.needs use
+    scan-cut-needs,
+    scan-same-returns-goal,
+    scan-prefix-returns-goal,
+    scan-suffix-returns-goal,
+    query-utf8-returns-goal
+
+from Rattle.http.crate.proofs.Scanning use
+    absent, present, empty_eq, same_name_empty, extra_space
+
+from Rattle.http.specs use
+    Bytes, cut, contains, parts, prepend_byte
+
+from Rattle.std.specs.System.Path.Lemmas use
+    around, lacks_all, lacks_before
+
+from RattleOwnership.References use RefValue
+
+from RattleGenerated.Prelude use
+    Bool, Option, None, Some, Result, Ok, Err,
+    [], drop, false, refl, take, true, ℕ,
+    ◌++◌, ◌∷◌, ◌≡◌
+
+from std.List use
+    append-nil, append_assoc, reverse-append, reverse-reverse
+from std.Path use ap, sym, ◌∙◌
+
+-- The decoder's accumulated output.
+
+pub begin_decode : (x : Option Bytes) → ahead [] x ≡ x
+begin_decode None = refl
+begin_decode (Some _) = refl
+
+pub push_decode : (out : Bytes) (b : ℕ) (rest : Option Bytes)
+    → ahead out (prepend_byte b rest)
+        ≡ ahead (out ++ [ b ]) rest
+push_decode _ _ None = refl
+push_decode out b (Some ys) =
+    ap (λ (bs : Bytes). Some bs) (sym (append_assoc out [ b ] ys))
+
+-- Keep expensive rules local to the functions that need them.
+
+pub ruleset default_tactic = (auto, empty_eq, is_nil)
+
+pub ruleset query-decode-default_tactic =
+    (auto, append-nil, append_assoc, begin_decode, push_decode)
+
+pub ruleset request-request_line-default_tactic =
+    (auto, extra_space)
+
+pub ruleset fields-right-default_tactic =
+    (auto, is_nil, reverse-append, reverse-reverse)
+
+pub ruleset fields-trim-default_tactic =
+    (auto, reverse-reverse)
+
+pub ruleset fields-same_name-default_tactic =
+    (auto, is_nil, empty_eq, same_name_empty)
+
+-- The scalar equality used by slice methods equals native eqb.
+
+pub scan-same-returns {𝓁} : scan-same-returns-goal {𝓁}
+scan-same-returns it =
+    it.eq.ensures.value
+    ∙ ap (λ (f : ℕ → ℕ → Bool).
+        list_eq f it.args.left.now it.args.right.now) nat_eq_is_eqb
+
+pub scan-prefix-returns {𝓁} : scan-prefix-returns-goal {𝓁}
+scan-prefix-returns it =
+    it.starts_with.ensures.value
+    ∙ ap (λ (f : ℕ → ℕ → Bool).
+        starts_with f it.args.input.now it.args.needle.now) nat_eq_is_eqb
+
+pub scan-suffix-returns {𝓁} : scan-suffix-returns-goal {𝓁}
+scan-suffix-returns it =
+    it.ends_with.ensures.value
+    ∙ ap (λ (f : ℕ → ℕ → Bool).
+        ends_with f it.args.input.now it.args.needle.now) nat_eq_is_eqb
+
+-- The first separator splits the input exactly as the grammar does.
+
+pub scan-cut {𝓁} : scan-cut-needs {𝓁}
+scan-cut = record {
+  returns-in_err-find_byte = λ it.
+      absent it.args.wanted it.args.bytes.now
+        (lacks_all it.args.wanted it.args.bytes.now
+          (rw it.in_err-find_byte.is at it.find_byte.ensures.value));
+
+  split_around-requires = λ it.
+      at_bound it.args.bytes.now _
+        (rw it.in_ok-find_byte.is at it.find_byte.ensures.value).1;
+
+  returns = λ it.
+      let (_, found, lacks) =
+            rw it.in_ok-find_byte.is at it.find_byte.ensures.value in
+      let bs = it.args.bytes.now in
+      let b = it.args.wanted in
+      let i = it.in_ok-find_byte.field-0 in
+      let decomposition = around bs i b found in
+      let hit = present b (take i bs) (drop 1 (drop i bs))
+            (lacks_before b bs i lacks) in
+      rw (it.split_around.ensures.before, it.split_around.ensures.after)
+        (ap (cut b) decomposition ∙ hit.0,
+          ap (contains b) decomposition ∙ hit.1,
+          ap (parts b) decomposition ∙ hit.2,
+          decomposition);
+}
+
+-- Convert the standard library's UTF-8 proposition to its Boolean test.
+
+checked : {E : Type 0}
+    (xs : Bytes) (r : Result (RefValue Bytes) E)
+    → (elim r as (λ _. Type 0) [
+        | Ok s ↦ IsUtf8 xs × (s.now ≡ xs)
+        | Err _ ↦ ¬ (IsUtf8 xs)
+      ])
+    → (elim r as (λ _. Bool) [
+        | Ok _ ↦ true
+        | Err _ ↦ false
+      ]) ≡ is_utf8 xs
+checked xs (Ok _) good =
+    sym (test_in {bytes = xs} good.0)
+checked xs (Err _) bad =
+    by_test (is_utf8 xs) refl
+  where
+    by_test : (b : Bool) → is_utf8 xs ≡ b → false ≡ b
+    by_test true e = absurd (bad (test_out xs e))
+    by_test false _ = refl
+
+pub query-utf8-returns {𝓁} : query-utf8-returns-goal {𝓁}
+query-utf8-returns it =
+    it.is_ok.ensures.value
+    ∙ checked it.args.input.now it.from_utf8.result
+        it.from_utf8.ensures.value

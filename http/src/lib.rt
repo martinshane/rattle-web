@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! A restricted GET-only HTTP/1.1 request-head parser.
+//!
+//! Input must contain exactly one complete head, including its
+//! terminating empty line. No body or following request is accepted.
+
+#![targets("x86_64-linux")]
+
+mod scan;
+mod query;
+mod request;
+mod fields;
+
+#[cfg(test)]
+mod tests;
+
+use std::marker::Model;
+
+ghost { from Prim.Native.Nat use suc };
+
+#[derive(Clone, Copy)]
+pub enum Reason {
+    HeadTooLarge,
+    BadFraming,
+    BadRequestLine,
+    BadMethod,
+    BadVersion,
+    TargetTooLong,
+    BadPath,
+    BadQuery,
+    BadUtf8,
+    QueryTooLong,
+    TooManyHeaders,
+    BadHeader,
+    MissingHost,
+    DuplicateHost,
+    BadHost,
+    TransferEncoding,
+    BadLength,
+    DuplicateLength,
+    TrailingBytes,
+}
+
+impl Model for Reason {
+    ghost Value = { specs.Reason };
+    ghost HeadTooLarge = { specs.HeadTooLarge };
+    ghost BadFraming = { specs.BadFraming };
+    ghost BadRequestLine = { specs.BadRequestLine };
+    ghost BadMethod = { specs.BadMethod };
+    ghost BadVersion = { specs.BadVersion };
+    ghost TargetTooLong = { specs.TargetTooLong };
+    ghost BadPath = { specs.BadPath };
+    ghost BadQuery = { specs.BadQuery };
+    ghost BadUtf8 = { specs.BadUtf8 };
+    ghost QueryTooLong = { specs.QueryTooLong };
+    ghost TooManyHeaders = { specs.TooManyHeaders };
+    ghost BadHeader = { specs.BadHeader };
+    ghost MissingHost = { specs.MissingHost };
+    ghost DuplicateHost = { specs.DuplicateHost };
+    ghost BadHost = { specs.BadHost };
+    ghost TransferEncoding = { specs.TransferEncoding };
+    ghost BadLength = { specs.BadLength };
+    ghost DuplicateLength = { specs.DuplicateLength };
+    ghost TrailingBytes = { specs.TrailingBytes };
+}
+
+#[derive(Drop)]
+pub enum Route {
+    Home,
+    Echo(Vec<u8>),
+    Style,
+    Logo,
+    Health,
+    Missing,
+}
+
+impl Model for Route {
+    ghost Value = { specs.Route };
+    ghost Home = { specs.Home };
+    ghost Echo = { specs.Echo };
+    ghost Style = { specs.Style };
+    ghost Logo = { specs.Logo };
+    ghost Health = { specs.Health };
+    ghost Missing = { specs.Missing };
+}
+
+#[derive(Drop)]
+pub enum Decision {
+    Accept(Route),
+    Reject(Reason),
+}
+
+impl Model for Decision {
+    ghost Value = { specs.Decision };
+    ghost Accept = { specs.Accept };
+    ghost Reject = { specs.Reject };
+}
+
+#[total]
+fn finish(host: bool, rest: &[u8], route: Route) -> Decision
+    ensures { result ≡ specs.finish host rest.now route }
+{
+    if !scan::empty(rest) {
+        return Decision::Reject(Reason::TrailingBytes);
+    }
+    if host {
+        Decision::Accept(route)
+    } else {
+        Decision::Reject(Reason::MissingHost)
+    }
+}
+
+// Zero remaining field slots. The terminating empty line is still required.
+
+#[total]
+fn last(host: bool, length_seen: bool, rest: &[u8], route: Route) -> Decision
+    ensures { result ≡ specs.headers 0 host length_seen rest.now route }
+{
+    match scan::line(rest) {
+        None => Decision::Reject(Reason::BadFraming),
+        Some((row, later)) => {
+            if scan::empty(row) {
+                finish(host, later, route)
+            } else {
+                Decision::Reject(Reason::TooManyHeaders)
+            }
+        }
+    }
+}
+
+// At least one field slot remains. `extra` counts slots after this one.
+
+#[total]
+fn more(
+    extra: usize,
+    host: bool,
+    length_seen: bool,
+    rest: &[u8],
+    route: Route,
+) -> Decision
+    ensures {
+        result ≡ specs.headers (suc extra) host length_seen rest.now route
+    }
+{
+    let Some((row, later)) = scan::line(rest) else {
+        return Decision::Reject(Reason::BadFraming);
+    };
+
+    if scan::empty(row) {
+        return finish(host, later, route);
+    }
+
+    match fields::field(host, length_seen, row) {
+        Err(reason) => Decision::Reject(reason),
+        Ok((new_host, new_length)) => {
+            if extra == 0 {
+                last(new_host, new_length, later, route)
+            } else {
+                more(extra - 1, new_host, new_length, later, route)
+            }
+        }
+    }
+}
+
+#[total]
+fn after_request(decision: Decision, rest: &[u8]) -> Decision
+    ensures { result ≡ specs.after_request decision rest.now }
+{
+    match decision {
+        Decision::Reject(reason) => Decision::Reject(reason),
+        Decision::Accept(route) => more(31, false, false, rest, route),
+    }
+}
+
+/// Parse exactly one complete HTTP request head.
+
+#[total]
+pub fn parse_head(input: &[u8]) -> Decision
+    ensures { result ≡ specs.parse_head input.now }
+{
+    if input.len() > 8192 {
+        return Decision::Reject(Reason::HeadTooLarge);
+    }
+
+    match scan::line(input) {
+        None => Decision::Reject(Reason::BadFraming),
+        Some((row, rest)) => after_request(request::request_line(row), rest),
+    }
+}

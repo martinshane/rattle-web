@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Header syntax, Host validation and framing policy.
+
+use crate::{Reason, scan};
+
+ghost { from std.List use reverse };
+
+#[total]
+fn ows(b: u8) -> bool
+    ensures { result ≡ specs.ows b }
+{
+    b == b' ' || b == b'\t'
+}
+
+#[total]
+fn left(input: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.left_trim input.now }
+{
+    let mut rest = input;
+
+    'strip: loop {
+        let Some((b, later)) = rest.split_first() else {
+            return rest;
+        };
+
+        if !ows(*b) {
+            return rest;
+        }
+
+        rest = later;
+    }
+}
+
+#[total]
+fn right(input: &[u8]) -> &[u8]
+    ensures {
+        reverse result.now ≡ specs.left_trim (reverse input.now)
+    }
+{
+    let mut rest = input;
+
+    'strip: loop {
+        let Some((b, earlier)) = rest.split_last() else {
+            return rest;
+        };
+
+        if !ows(*b) {
+            return rest;
+        }
+
+        rest = earlier;
+    }
+}
+
+#[total]
+fn trim(input: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.trim input.now }
+{
+    right(left(input))
+}
+
+#[total]
+fn same_name(left: &[u8], right: &[u8]) -> bool
+    ensures { result ≡ specs.same_name left.now right.now }
+{
+    let mut a = left;
+    let mut b = right;
+
+    'compare: loop {
+        match a.split_first() {
+            None => return scan::empty(b),
+            Some((x, xs)) => {
+                let Some((y, ys)) = b.split_first() else {
+                    return false;
+                };
+
+                if !x.eq_ignore_ascii_case(y) {
+                    return false;
+                }
+
+                a = xs;
+                b = ys;
+            }
+        }
+    }
+}
+
+#[total]
+fn host_chars(input: &[u8]) -> bool
+    ensures { result ≡ specs.every specs.host_char input.now }
+{
+    for &b in input {
+        if !b.is_ascii_alphanumeric() && b != b'-' {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn host_label(input: &[u8]) -> bool
+    ensures { result ≡ specs.host_label input.now }
+{
+    !scan::empty(input)
+        && input.len() <= 63
+        && host_chars(input)
+        && !scan::prefix(input, b"-")
+        && !scan::suffix(input, b"-")
+}
+
+#[total]
+fn labels(input: &[u8]) -> bool
+    ensures {
+        result ≡ specs.every specs.host_label (specs.parts 46 input.now)
+    }
+{
+    let mut rest = input;
+
+    'pieces: loop {
+        match scan::cut(rest, b'.') {
+            None => return host_label(rest),
+            Some((first, later)) => {
+                if !host_label(first) {
+                    return false;
+                }
+                rest = later;
+            }
+        }
+    }
+}
+
+#[total]
+fn hostname(input: &[u8]) -> bool
+    ensures { result ≡ specs.hostname input.now }
+{
+    input.len() <= 253 && labels(input)
+}
+
+#[total]
+fn port(input: &[u8]) -> bool
+    ensures { result ≡ specs.port input.now }
+{
+    if scan::empty(input) || input.len() > 5 {
+        return false;
+    }
+
+    let mut number = 0u32;
+
+    for &b in input {
+        if !b.is_ascii_digit() {
+            return false;
+        }
+        number = number * 10 + (b - b'0') as u32;
+    }
+
+    number > 0 && number <= 65535
+}
+
+#[total]
+fn valid_host(input: &[u8]) -> bool
+    ensures { result ≡ specs.valid_host input.now }
+{
+    match scan::cut(input, b':') {
+        None => hostname(input),
+        Some((name, digits)) => hostname(name) && port(digits),
+    }
+}
+
+#[total]
+fn field_char(b: u8) -> bool
+    ensures { result ≡ specs.field_char b }
+{
+    b.is_ascii_alphanumeric() || scan::has(b"!#$%&'*+-.^_`|~", b)
+}
+
+#[total]
+fn field_chars(input: &[u8]) -> bool
+    ensures { result ≡ specs.every specs.field_char input.now }
+{
+    for &b in input {
+        if !field_char(b) {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn value_chars(input: &[u8]) -> bool
+    ensures { result ≡ specs.every specs.value_char input.now }
+{
+    for &b in input {
+        if !ows(b) && !b.is_ascii_graphic() {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn classify(
+    host: bool,
+    length_seen: bool,
+    name: &[u8],
+    value: &[u8],
+) -> Result<(bool, bool), Reason>
+    ensures {
+        result ≡ specs.classify host length_seen name.now value.now
+    }
+{
+    if same_name(name, b"host") {
+        if host {
+            return Err(Reason::DuplicateHost);
+        }
+
+        if valid_host(value) {
+            return Ok((true, length_seen));
+        }
+
+        return Err(Reason::BadHost);
+    }
+
+    if same_name(name, b"transfer-encoding") {
+        return Err(Reason::TransferEncoding);
+    }
+
+    if same_name(name, b"content-length") {
+        if length_seen {
+            return Err(Reason::DuplicateLength);
+        }
+
+        if scan::same(value, b"0") {
+            return Ok((host, true));
+        }
+
+        return Err(Reason::BadLength);
+    }
+
+    Ok((host, length_seen))
+}
+
+#[total]
+pub fn field(
+    host: bool,
+    length_seen: bool,
+    row: &[u8],
+) -> Result<(bool, bool), Reason>
+    ensures { result ≡ specs.field host length_seen row.now }
+{
+    let Some((name, value)) = scan::cut(row, b':') else {
+        return Err(Reason::BadHeader);
+    };
+
+    if scan::empty(name) || !field_chars(name) || !value_chars(value) {
+        return Err(Reason::BadHeader);
+    }
+
+    classify(host, length_seen, name, trim(value))
+}

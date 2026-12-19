@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Request-line validation and exact routing.
+
+use crate::{Decision, Reason, Route, query, scan};
+
+#[total]
+fn path_char(b: u8) -> bool
+    ensures { result ≡ specs.path_char b }
+{
+    b.is_ascii_alphanumeric() || scan::has(b"-._~", b)
+}
+
+#[total]
+fn path_chars(input: &[u8]) -> bool
+    ensures { result ≡ specs.every specs.path_char input.now }
+{
+    for &b in input {
+        if !path_char(b) {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn segment(input: &[u8]) -> bool
+    ensures { result ≡ specs.segment input.now }
+{
+    !scan::empty(input)
+        && !scan::same(input, b".")
+        && !scan::same(input, b"..")
+        && path_chars(input)
+}
+
+#[total]
+fn segments(input: &[u8]) -> bool
+    ensures { result ≡ specs.every specs.segment (specs.parts 47 input.now) }
+{
+    let mut rest = input;
+
+    'pieces: loop {
+        match scan::cut(rest, b'/') {
+            None => return segment(rest),
+            Some((first, later)) => {
+                if !segment(first) {
+                    return false;
+                }
+                rest = later;
+            }
+        }
+    }
+}
+
+#[total]
+fn valid_path(input: &[u8]) -> bool
+    ensures { result ≡ specs.valid_path input.now }
+{
+    if scan::same(input, b"/") {
+        return true;
+    }
+
+    if !scan::prefix(input, b"/") {
+        return false;
+    }
+
+    segments(input.split_at(1).1)
+}
+
+#[total]
+fn without_query(path: &[u8]) -> Decision
+    ensures { result ≡ specs.without_query path.now }
+{
+    if !valid_path(path) {
+        return Decision::Reject(Reason::BadPath);
+    }
+    if scan::same(path, b"/") {
+        return Decision::Accept(Route::Home);
+    }
+    if scan::same(path, b"/echo") {
+        return Decision::Reject(Reason::BadQuery);
+    }
+    if scan::same(path, b"/style.css") {
+        return Decision::Accept(Route::Style);
+    }
+    if scan::same(path, b"/logo.svg") {
+        return Decision::Accept(Route::Logo);
+    }
+    if scan::same(path, b"/healthz") {
+        return Decision::Accept(Route::Health);
+    }
+
+    Decision::Accept(Route::Missing)
+}
+
+#[total]
+pub fn target(raw: &[u8]) -> Decision
+    ensures { result ≡ specs.target raw.now }
+{
+    if raw.len() > 2048 {
+        return Decision::Reject(Reason::TargetTooLong);
+    }
+
+    match scan::cut(raw, b'?') {
+        None => without_query(raw),
+        Some((path, query_bytes)) => {
+            if !valid_path(path) {
+                return Decision::Reject(Reason::BadPath);
+            }
+            if scan::same(path, b"/echo") {
+                query::echo_query(query_bytes)
+            } else {
+                Decision::Reject(Reason::BadQuery)
+            }
+        }
+    }
+}
+
+#[total]
+pub fn request_line(row: &[u8]) -> Decision
+    ensures { result ≡ specs.request_line row.now }
+{
+    let Some((verb, rest)) = scan::cut(row, b' ') else {
+        return Decision::Reject(Reason::BadRequestLine);
+    };
+
+    let Some((raw, version)) = scan::cut(rest, b' ') else {
+        return Decision::Reject(Reason::BadRequestLine);
+    };
+
+    if let Some(_) = scan::cut(version, b' ') {
+        return Decision::Reject(Reason::BadRequestLine);
+    }
+
+    if !scan::same(verb, b"GET") {
+        return Decision::Reject(Reason::BadMethod);
+    }
+
+    if !scan::same(version, b"HTTP/1.1") {
+        return Decision::Reject(Reason::BadVersion);
+    }
+
+    target(raw)
+}

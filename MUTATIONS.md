@@ -1,18 +1,24 @@
 # Mutation tests
 
-Each row breaks the `pages` crate on purpose and records what rejects the
+Each row breaks the `pages` or `http` crate on purpose and records what rejects the
 change. The original files were restored afterwards and
-`bazel build //pages:pages` passed again.
+the crate's `bazel build` (`//pages:pages` or `//http:http`) passed again.
 
 Compiler: Rattle built from source at upstream rev `3237c149` (x86-64
 Linux), upstream's default `checked=off`. Command for every row:
-`bazel build //pages:pages`.
+`bazel build //pages:pages` (rows 1–3) or `bazel build //http:http` (rows 4–9).
 
 | # | Change | Result | Rejected by |
 |---|---|---|---|
 | 1 | `pages/src/html.rt`: `<` emits `&lt` (no semicolon) | build fails | `html-emit`, goal `returns-clause-exact`: `out.new ≡ out.old ++ specs.token b` |
 | 2 | `pages/src/html.rt`: delete the `&` arm (ampersand passes through raw) | build fails | `html-emit`, goal `returns-clause-exact` |
 | 3 | Stop escaping `'` in BOTH the code and the reference encoding (`specs.token`), so the exact-output check still agrees | build fails | the `SafeText` induction in `pages/proofs/Escape.antt:97` no longer type-checks |
+| 4 | `http/src/lib.rt`: head limit `> 8192` → `> 8193` | build fails | `parse_head`, goal `returns`: `result ≡ specs.parse_head input.now` |
+| 5 | `http/src/lib.rt`: field budget `more(31, …)` → `more(32, …)` (33 fields) | build fails | `after_request`, goal `returns` |
+| 6 | `http/src/request.rt`: target limit `> 2048` → `> 2049` | build fails | `request-target`, goals `returns-then-not-valid_path` and `returns` |
+| 7 | `http/src/fields.rt`: accept `Content-Length: 1` instead of `0` | build fails | `fields-classify`, goals `returns-then-same`, `returns-then-same_name-3` |
+| 8 | `http/src/fields.rt`: delete the `Transfer-Encoding` rejection | build fails | `fields-classify`, goal `returns` |
+| 9 | `http/src/query.rt`: hex digit `A` decodes as `b - 54` | build fails | `query-hex`, goals `returns` and `returns-clause-fits` |
 
 Row 3 is the important one: the code and its reference were changed
 together, consistently, so only the independent safety property could

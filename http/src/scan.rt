@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Borrowed byte-slice primitives.
+
+use core::slice::words::find_byte;
+
+ghost {
+    from Rattle.core.specs.Sequences.Search use starts_with, ends_with
+};
+
+#[total]
+pub fn empty(input: &[u8]) -> bool
+    ensures { result ≡ specs.empty input.now }
+{
+    input.is_empty()
+}
+
+#[total]
+pub fn same(left: &[u8], right: &[u8]) -> bool
+    ensures { result ≡ specs.same left.now right.now }
+{
+    left == right
+}
+
+#[total]
+pub fn prefix(input: &[u8], needle: &[u8]) -> bool
+    ensures { result ≡ starts_with eqb input.now needle.now }
+    ensures fits { result ≡ true → length needle.now ≤ length input.now }
+{
+    input.starts_with(needle)
+}
+
+#[total]
+pub fn suffix(input: &[u8], needle: &[u8]) -> bool
+    ensures { result ≡ ends_with eqb input.now needle.now }
+{
+    input.ends_with(needle)
+}
+
+#[total]
+fn split_around(bytes: &[u8], index: usize) -> (&[u8], &[u8])
+    requires { index < length bytes.now }
+    ensures before { result.0.now ≡ take index bytes.now }
+    ensures after { result.1.now ≡ drop 1 (drop index bytes.now) }
+{
+    let (before, rest) = bytes.split_at(index);
+    (before, rest.split_at(1).1)
+}
+
+#[total]
+pub fn cut(bytes: &[u8], wanted: u8) -> Option<(&[u8], &[u8])>
+    ensures {
+        elim result [
+          | Some it ↦
+              (specs.cut wanted bytes.now ≡ Some (it.0.now, it.1.now))
+              × (specs.contains wanted bytes.now ≡ true)
+              × (specs.parts wanted bytes.now
+                  ≡ it.0.now ∷ specs.parts wanted it.1.now)
+              × (bytes.now ≡ it.0.now ++ wanted ∷ it.1.now)
+          | None ↦
+              (specs.cut wanted bytes.now ≡ None)
+              × (specs.contains wanted bytes.now ≡ false)
+              × (specs.parts wanted bytes.now ≡ [ bytes.now ])
+        ]
+    }
+{
+    Some(split_around(bytes, find_byte(wanted, bytes)?))
+}
+
+#[total]
+pub fn has(bytes: &[u8], wanted: u8) -> bool
+    ensures { result ≡ specs.contains wanted bytes.now }
+{
+    match cut(bytes, wanted) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+#[total]
+pub fn line(input: &[u8]) -> Option<(&[u8], &[u8])>
+    ensures {
+        elim result [
+          | Some it ↦ specs.line input.now ≡ Some (it.0.now, it.1.now)
+          | None ↦ specs.line input.now ≡ None
+        ]
+    }
+{
+    let (row, rest) = cut(input, b'\r')?;
+
+    if has(row, b'\n') || !prefix(rest, b"\n") {
+        return None;
+    }
+
+    Some((row, rest.split_at(1).1))
+}
