@@ -1,0 +1,107 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The website's response policy and incremental receive operation.
+
+from RattleGenerated.Prelude use
+    Bool, [], cond, eqb, false, length, true,
+    ◌++◌, ◌∷◌
+
+from Rattle.http.specs use
+    Bytes, Decision, Accept, Reject,
+    Home, Echo, Style, Logo, Health, Missing,
+    parse_head
+
+from Rattle.pages.specs use echo
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Sequences.Search use ends_with
+from Rattle.core.specs.Text.Str use is_utf8
+from text.TextBytes use bytes
+
+-- The reviewed static inputs to the response builder.
+
+pub record Assets : Type 0 where
+  pub before : Bytes
+  pub after : Bytes
+  pub missing : Bytes
+  pub style : Bytes
+  pub logo : Bytes
+
+-- HTTP/1.1 response serialization.
+-- The length counts the body bytes only.
+
+abbrev pub wire : Bytes → Bytes → Bytes → Bytes
+wire status mime body =
+    bytes "HTTP/1.1 "
+    ++ status
+    ++ bytes "\r\nContent-Type: "
+    ++ mime
+    ++ bytes "\r\nContent-Length: "
+    ++ of_natural (length body)
+    ++ bytes "\r\nConnection: close\r\n\r\n"
+    ++ body
+
+abbrev pub html : Bytes
+html = bytes "text/html; charset=utf-8"
+
+abbrev pub plain : Bytes
+plain = bytes "text/plain; charset=utf-8"
+
+abbrev pub success : Bytes
+success = bytes "200 OK"
+
+abbrev pub bad : Bytes
+bad = wire (bytes "400 Bad Request") plain (bytes "Bad request\n")
+
+-- The dynamic fragment is exactly the existing verified renderer.
+
+abbrev pub preview : Assets → Bytes → Bytes
+preview assets text =
+    wire success html
+      (assets.before ++ echo text ++ assets.after)
+
+-- The defensive branch also specifies manually constructed decisions.
+
+abbrev pub echo_reply : Assets → Bytes → Bytes
+echo_reply assets value =
+    cond (is_utf8 value) (preview assets value) bad
+
+-- The complete route-to-response table.
+
+abbrev pub response : Assets → Decision → Bytes
+response _ (Reject _) = bad
+
+response assets (Accept Home) =
+    preview assets (bytes "<b>Hello & welcome</b>")
+
+response assets (Accept (Echo value)) =
+    echo_reply assets value
+
+response assets (Accept Style) =
+    wire success (bytes "text/css; charset=utf-8") assets.style
+
+response assets (Accept Logo) =
+    wire success (bytes "image/svg+xml") assets.logo
+
+response _ (Accept Health) =
+    wire success plain (bytes "ok")
+
+response assets (Accept Missing) =
+    wire (bytes "404 Not Found") html assets.missing
+
+-- Exact composition with the HTTP parser.
+
+abbrev pub answer : Assets → Bytes → Bytes
+answer assets input = response assets (parse_head input)
+
+-- Incremental detection of the first complete request head.
+
+abbrev pub ended : Bytes → Bool
+ended input = ends_with eqb input [ 13, 10, 13, 10 ]
+
+abbrev pub feed : Bytes → Bytes → Bool × Bytes
+feed head [] = (false, head)
+feed head (b ∷ rest) =
+    let next = head ++ [ b ] in
+    cond (ended next)
+      (true, next)
+      (feed next rest)

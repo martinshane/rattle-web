@@ -5,41 +5,49 @@ ARG TOOLCHAIN=ghcr.io/martinshane/rattle-toolchain:3237c1496bb7566637d2bacf51c67
 
 FROM ${TOOLCHAIN} AS source
 
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+
+ARG PROOFS=recheck
+
 WORKDIR /opt/site
 
-COPY MODULE.bazel* .bazelversion .bazelrc ./
-COPY pages/ ./pages/
+RUN test "$(cat /opt/rattle-revision)" = \
+        "3237c1496bb7566637d2bacf51c67d8c984d4e56" \
+    && case "$PROOFS" in recheck|prechecked) ;; *) exit 2 ;; esac
 
-# This stage permits independent HTML work before the server exists.
+COPY MODULE.bazel* .bazelversion .bazelrc LICENSE ./
+COPY pages/ ./pages/
 
 FROM source AS pages-test
 
 RUN bazel --batch test \
-        --config=prechecked \
+        --config="${PROOFS}" \
         --config=small \
         //pages:pages_test
-
-# The application stage becomes available when the HTTP crate
-# and the server binary have been implemented.
 
 FROM source AS build
 
 COPY http/ ./http/
 COPY site/ ./site/
-COPY LICENSE ./LICENSE
+COPY tests/ ./tests/
 
 RUN bazel --batch test \
-        --config=prechecked \
+        --config="${PROOFS}" \
         --config=small \
         //pages:pages_test \
+        //http:http_test \
     && bazel --batch build \
-        --config=prechecked \
+        --config="${PROOFS}" \
         --config=small \
         //site:site \
-    && mkdir -p /out \
-    && install -m 755 bazel-bin/site/site /out/site \
-    && readelf -h /out/site \
-    && ! readelf -l /out/site | grep -q INTERP
+    && install -Dm755 bazel-bin/site/site /out/site \
+    && readelf -hW /out/site \
+    && readelf -lW /out/site > /tmp/program-headers \
+    && readelf -dW /out/site > /tmp/dynamic-tags \
+    && ! grep -q INTERP /tmp/program-headers \
+    && ! grep -q NEEDED /tmp/dynamic-tags
+
+RUN --network=none bash tests/curl.sh
 
 FROM scratch AS runtime
 

@@ -1,40 +1,27 @@
 # Rattle Web
 
 A website starter for [Rattle](https://github.com/anthropics/rattle),
-Anthropic's experimental verified systems programming language.
-
-The goal is to make it possible to build a small website in Rattle
 with formally verified HTTP request parsing and HTML text escaping.
 
-> **Work in progress.** The HTML escaping renderer is proven (Rattle
-> built from upstream rev `3237c149`): its output matches the reference
-> encoding exactly, and user text in an HTML text node provably contains
-> no raw `<`, `>`, `"` or `'` and no `&` outside the five entities.
-> The HTTP request-head parser is proven too: `parse_head` returns exactly
-> the decision (route, echo text or rejection reason) that the reference
-> grammar in `http/specs/Lib.antt` specifies, for every input. The TCP
-> server is not implemented yet, and the compiler image has not been
-> published.
+The example site includes a GET form, an escaped message preview,
+embedded CSS and SVG, a health check and a custom 404 page.
 
-## What this project will demonstrate
+> **Research preview.** Rattle and AnTT are experimental and have
+> known limitations and soundness issues. Do not use this starter
+> for production services.
 
-- Parse a bounded HTTP request according to a published grammar.
-- Route requests to a small set of handlers.
-- Render user-supplied text through a verified HTML escaping function.
-- Serve embedded CSS and images.
-- Build a website using a prebuilt Rattle compiler.
-- Deploy the resulting executable in a small container.
+## What is verified?
 
-The example website will include a home page, an echo form, static
-assets, a health check and a custom 404 page.
+The parser returns exactly the decision specified by the
+[HTTP reference grammar](http/specs/Lib.antt).
 
-## Why Rattle?
+```rattle
+#[total]
+pub fn parse_head(input: &[u8]) -> Decision
+    ensures { result ≡ specs.parse_head input.now }
+```
 
-Rattle lets programmers write contracts alongside their code and
-prove those contracts using AnTT.
-
-For example, the HTML renderer in this repository has the following
-contract, which the build proves.
+The HTML renderer produces the specified encoding for every input.
 
 ```rattle
 #[total]
@@ -44,8 +31,6 @@ pub fn escape(s: &str) -> Vec<u8>
     ensures bound { length result ≤ 6 * length s.now }
     ensures safe { specs.SafeText result }
 ```
-
-The reference function specifies the output for each input byte.
 
 | Input | Output |
 |---|---|
@@ -57,50 +42,153 @@ The reference function specifies the output for each input byte.
 
 Every other input byte is preserved.
 
-The proof establishes exact agreement with this encoding,
-a sixfold upper bound on output length, and a separate property
-describing permitted entity sequences (`SafeText`, proved by induction
-in [`pages/proofs/Escape.antt`](pages/proofs/Escape.antt)).
-[MUTATIONS.md](MUTATIONS.md) lists deliberate bugs the build rejects.
+The separate [structural proof](pages/proofs/Escape.antt) establishes
+that escaped text contains no raw angle brackets or quotes, and that
+every ampersand begins one of the five permitted entities.
 
-"Proven" means the library's theorem checks: the contracts hold for the
-compiled intermediate representation (MIR). A whole-program verdict
-comes with the server executable.
+The escaping guarantee covers HTML text nodes. Attributes,
+JavaScript, CSS and URL contexts require their own encodings.
 
-The renderer is designed for HTML text nodes. HTML attributes,
-JavaScript, CSS and URL contexts are outside the escaping contract.
+The server's pure response builder specifies the selected response
+for each parser decision, including the body, decimal Content-Length,
+Content-Type and Connection header.
 
 ## Project status
 
 | Component | Status |
 |---|---|
-| HTML escaping specification | Written, accepted by the checker |
-| HTML renderer (`escape`, `Html::echo`) | Proven: exact output, 6x length bound, `SafeText` |
+| HTML escaping | Proven: exact output, 6x length bound, `SafeText` |
 | HTML tests | 8 of 8 pass |
-| Mutation tests | 9 deliberate bugs, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
-| HTTP reference grammar | Written, accepted by the checker, used by proven code |
-| HTTP parser (`parse_head`, incl. routing and query decoding) | Proven: `result ≡ specs.parse_head input.now` |
-| HTTP tests | 50 of 50 pass (generated from `tests/fixtures/heads.py` by `tests/fixtures/generate.py`) |
-| TCP server | Planned |
-| Example website | Planned |
-| Prebuilt compiler image | Proposed |
-| Deployment guide | Planned |
+| Request parsing and routing | Proven: `parse_head` ≡ reference grammar |
+| HTTP fixtures | 50 of 50 pass |
+| Response builder (`reply::answer`) | Proven: request bytes → exact response bytes (status, headers, decimal Content-Length, body), per `site/specs/Lib.antt` |
+| Transport (`transport`) | Proven parts: incremental head framing (`feed` ≡ spec), a returned head is at most 8,192 bytes, 5-second budget arithmetic. Socket I/O itself is covered by the verdict only (no panics), not by an output contract |
+| Server executable (`//site:site`) | Whole-program verdict passed: `#[unconfined] #[never_panics] main`, no axioms, no foreign code; static-pie binary |
+| Socket integration tests | Pass on native x86-64 Linux (`tests/curl.sh`): every route, 400/404, POST, all 50 fixtures over a real socket incl. oversized heads, split delimiter, slow-client deadline (closed after 5.0 s), recovery |
+| Negative verification tests | 16 mutations rejected; see [MUTATIONS.md](MUTATIONS.md) |
+| Container images | Dockerfile written; not built yet (needs the toolchain image) |
 
-## Development
+All results were obtained with upstream `3237c149` built from source,
+with prechecked proofs disabled (`checked=off`).
 
-The current development target is the HTML rendering crate.
+See [MUTATIONS.md](MUTATIONS.md) and
+[the verification notes](docs/verification.md) for evidence and limits.
 
-Rattle supports x86-64 Linux. Upstream recommends AVX2, 16 GiB of
-memory and approximately 10 GB of disk space for routine use.
-Bootstrapping the compiler from source requires additional resources.
+## Run the website
 
-The upstream revision for this project is:
+The build target is x86-64 Linux.
+
+The container build uses a prebuilt Rattle compiler from the companion
+[rattle-toolchain](https://github.com/martinshane/rattle-toolchain)
+project. Until its image is published, build it locally using that
+repository's instructions.
+
+From a parent folder containing both repositories:
+
+```bash
+cd rattle-toolchain
+bash scripts/build.sh --load
+cd ../rattle-web
+```
+
+Build the website image:
+
+```bash
+docker build \
+  --platform linux/amd64 \
+  -t rattle-web:local .
+```
+
+Run it locally:
+
+```bash
+docker run --rm \
+  --platform linux/amd64 \
+  -p 127.0.0.1:8080:8080 \
+  rattle-web:local
+```
+
+Open <http://localhost:8080>.
+
+```bash
+curl http://localhost:8080/healthz
+
+curl 'http://localhost:8080/echo?q=%3Cb%3EHello%3C%2Fb%3E'
+```
+
+The executable listens on `0.0.0.0:$PORT`, defaulting to 8080.
+The runtime image contains the executable and license files.
+
+## Make it yours
+
+| File | Customize |
+|---|---|
+| `site/src/assets/before.html` | Header, form and opening page layout |
+| `site/src/assets/after.html` | Content following the rendered message |
+| `site/src/assets/style.css` | Typography, colors and layout |
+| `site/src/assets/logo.svg` | Logo and favicon |
+| `site/src/assets/404.html` | Missing-page response |
+| `site/src/reply.rt` | Response construction |
+| `site/specs/Lib.antt` | Response specification |
+| `http/specs/Lib.antt` | Request grammar and route definitions |
+
+Assets are embedded at compile time. Rebuild after editing them.
+
+Keep the dynamic fragment between the two HTML files in an ordinary
+HTML text context. Moving that fragment into a script, attribute or
+style block invalidates the intended escaping guarantee.
+
+## Routes
+
+| Request | Response |
+|---|---|
+| `/` | Echo demonstration |
+| `/echo?q=hello` | HTML page containing the escaped message |
+| `/style.css` | Embedded stylesheet |
+| `/logo.svg` | Embedded SVG |
+| `/healthz` | `200 OK` with the body `ok` |
+| Unknown valid path | `404 Not Found` |
+| Rejected request head | `400 Bad Request` |
+
+## HTTP subset
+
+The server accepts one restricted HTTP/1.1 GET request per connection.
+
+| Limit | Value |
+|---|---:|
+| Complete request head | 8,192 bytes |
+| Request target | 2,048 bytes |
+| Header fields | 32 |
+| Decoded echo input | 512 bytes |
+| Request read budget | 5 seconds |
+| Response write budget | 5 seconds |
+
+The grammar requires CRLF line endings, one valid Host field and
+an absent or exactly zero Content-Length.
+
+It rejects Transfer-Encoding, duplicate Content-Length fields,
+malformed percent encoding, invalid UTF-8, ASCII control characters
+in decoded messages and unsupported request forms.
+
+The transport consumes the first complete head, ignores any buffered
+suffix, sends at most one response and closes the connection.
+
+Incomplete requests that reach the read deadline are closed without
+a response. The deadline is an operational safeguard subject to OS
+behavior and scheduling.
+
+There is no persistent connection support, request body processing,
+runtime filesystem serving or built-in TLS.
+
+## Develop with a local compiler
+
+The pinned upstream revision is:
 
 ```
 3237c1496bb7566637d2bacf51c67d8c984d4e56
 ```
 
-Arrange the two repositories as siblings.
+Arrange the repositories as siblings.
 
 ```
 projects/
@@ -112,124 +200,106 @@ projects/
 ```
 
 Follow the upstream
-[compiler build instructions](https://github.com/anthropics/rattle/blob/3237c149/rattle/README.md#building-from-source)
-before running Bazel locally.
+[compiler instructions](https://github.com/anthropics/rattle/blob/3237c149/rattle/README.md)
+to bootstrap the toolchain.
 
-### Check the renderer
-
-Once the compiler is available:
+Incrementally check the application:
 
 ```bash
-bazel run //pages:pages.dev
+bazel run //site:site.dev
 ```
 
-Incremental checking reports outstanding proof obligations.
-
-The verification and test targets are:
+Build the executable and run the test suites:
 
 ```bash
-bazel build //pages:pages
-bazel test //pages:pages_test
+bazel build --config=recheck //site:site
+bazel test --config=recheck //pages:pages_test //http:http_test
+bash tests/curl.sh
 ```
 
-These targets are under development and may report unresolved goals.
+The smoke script starts the executable on an available port, checks
+the responses, exercises the fixture catalog, tests a fragmented
+delimiter and a slow client, then stops the executable.
 
-### Prebuilt compiler
-
-The planned compiler image will contain a pinned Rattle checkout,
-its compiler, Bazel and upstream's prechecked logic and library proofs.
-Its build recipe and provenance live in a separate repo,
-[`martinshane/rattle-toolchain`](https://github.com/martinshane/rattle-toolchain),
-so the rest of the Rattle library series can share it.
-
-The intended development command is:
+To test an already running instance:
 
 ```bash
-docker run --rm \
+bash tests/curl.sh --external 8080
+```
+
+A successful incremental check does not issue a program verdict.
+Always check the exit status of the full Bazel build.
+
+## Proof modes
+
+The default Docker build checks the upstream logic and library proofs
+from source with the selected compiler.
+
+A build can also use the toolchain's prechecked proof pack:
+
+```bash
+docker build \
   --platform linux/amd64 \
-  -v "$PWD:/opt/site" \
-  ghcr.io/martinshane/rattle-toolchain:3237c1496bb7566637d2bacf51c67d8c984d4e56 \
-  bazel --batch test --config=prechecked --config=small //pages:pages_test
+  --build-arg PROOFS=prechecked \
+  -t rattle-web:local .
 ```
 
-This image has not been released.
+Prechecked mode trusts the producer of the proof pack. Application
+contracts still have to pass verification.
 
-Prechecked builds trust the producer of the proof pack. The application
-still has to satisfy its own contracts.
+## Deploy an image to Railway
 
-Use `--config=recheck` to check the upstream logic and library proofs
-from source using the selected compiler.
+Build and test the Linux amd64 runtime image locally or in CI.
+This keeps compiler and proof-checking resource requirements out
+of the hosting provider's build environment.
 
-## HTTP subset
+1. Publish the tested runtime image to a container registry under
+   an immutable release tag.
+2. In Railway, create a service using **Docker Image** as its source.
+3. Select the runtime image and configure registry access if private.
+4. Keep the image's default entry point.
+5. Let Railway provide `PORT`.
+6. Set the HTTP healthcheck path to `/healthz`.
+7. Review the deployment logs and healthcheck result before enabling
+   a public domain.
 
-The first version supports one GET request per connection. The parser
-below is proven; the server that uses it is still planned.
+Railway's public edge can terminate TLS. The application speaks plain
+HTTP on its listening port.
 
-| Limit | Value |
-|---|---:|
-| Complete request head | 8,192 bytes |
-| Request target | 2,048 bytes |
-| Header fields | 32 |
-| Decoded echo input | 512 bytes |
+Private registry credentials currently require a Railway Pro plan.
+Check Railway's documentation for current availability.
 
-The grammar requires CRLF line endings, exactly one accepted Host
-field, and a request without a body.
+- [Services](https://docs.railway.com/services)
+- [Healthchecks](https://docs.railway.com/deployments/healthchecks)
+- [Private registries](https://docs.railway.com/builds/private-registries)
+- [Public networking](https://docs.railway.com/networking/public-networking)
 
-It rejects Transfer-Encoding, duplicate Content-Length fields,
-nonzero content lengths, malformed query encoding, and invalid UTF-8
-in decoded echo input.
+Compatibility with an intermediary's forwarded request headers
+requires testing against the restricted grammar.
 
-The example routes are:
+## Verification boundary
 
-| Request | Purpose |
-|---|---|
-| `/` | Home page |
-| `/echo?q=hello` | Escaped text demonstration |
-| `/style.css` | Embedded stylesheet |
-| `/logo.svg` | Embedded image |
-| `/healthz` | Health check |
+A verified library establishes the stated contracts of its compiled
+intermediate representation.
 
-Unknown valid paths produce a 404 response.
+A verified executable also receives Rattle's whole-program verdict.
+The intended server contract permits indefinite operation and IO
+while excluding panics.
 
-Persistent connections, POST requests, chunked bodies and runtime
-filesystem serving are outside the first version.
+The response specification is parameterized by the reviewed embedded
+assets. Integration tests check the actual selected files.
 
-The reference grammar is in
-[`http/specs/Lib.antt`](http/specs/Lib.antt).
+Verification depends on the trusted components documented in
+[Rattle's threat model](https://github.com/anthropics/rattle/blob/3237c149/rattle/docs/THREAT_MODEL.md).
 
-## Deployment
-
-The planned server will listen on `0.0.0.0` using the `PORT`
-environment variable, with a default of `8080`.
-
-TLS termination belongs to the reverse proxy or hosting provider.
-The application will communicate with that proxy over plain HTTP.
-
-The intended deployment workflow builds the verified executable
-locally or in CI, packages it in a runtime container, publishes the
-image, and deploys that image to a hosting provider such as Railway.
-
-## Verification and security
-
-Rattle and AnTT are research previews with known limitations and
-soundness issues. Upstream advises against production use.
-
-A verified build depends on the correctness of the trusted components,
-including AnTT, the Rattle frontend, the compiler bootstrap, the
-machine model and the build environment.
-
-The planned application proofs cover specific functions and their
-contracts. They do not establish network delivery, browser behavior,
-availability, resistance to resource exhaustion or the correctness of
-an external TLS proxy.
-
-Read [our verification notes](docs/verification.md) and
-[Rattle's threat model](https://github.com/anthropics/rattle/blob/3237c149/rattle/docs/THREAT_MODEL.md)
-before relying on a verification result.
+It does not establish network delivery, availability, browser
+behavior, resource sufficiency, real-time deadlines, or the
+correctness of an external TLS proxy.
 
 ## Related projects
 
 - [Rattle](https://github.com/anthropics/rattle)
+- [Rattle toolchain](https://github.com/martinshane/rattle-toolchain)
 - [Rattle HTTPS and TLS](https://github.com/martinshane/rattle-https-tls)
 
 ## License

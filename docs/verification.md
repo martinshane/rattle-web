@@ -2,10 +2,22 @@
 
 ## Status
 
-No application verification result has been obtained yet.
+Verification results were obtained on 2026-12-19 (UTC) on a native
+x86-64 Linux host (RunPod cpu5c, AMD EPYC 9575F) with Rattle built
+from source at upstream `3237c1496bb7566637d2bacf51c67d8c984d4e56`,
+`checked=off`:
 
-This document describes the intended claims and the evidence required
-before describing a component as verified.
+| Target | Result |
+|---|---|
+| `//pages:pages` | Library theorem checks; 8/8 tests |
+| `//http:http` | Library theorem checks; 50/50 fixture tests |
+| `//site:site` | Whole-program verdict passed (Bazel exit 0, no conditional-verdict message, no `site.verdict.axioms` file, no foreign code) |
+| `bazel-bin/site/site` | SHA-256 `74fb76a6e08e22893f3a9ada7580769e194bdada98f6facf07bc0fc76a540676`, static-pie, no `INTERP`/`NEEDED` |
+| `tests/curl.sh` | PASS: routes, 400/404/POST, 50 socket fixture cases, split delimiter, slow client closed after 5.00 s, recovery |
+| Mutations | 16 deliberate bugs rejected (MUTATIONS.md) |
+
+The container images and the release evidence table below are still
+pending: they need the published toolchain image.
 
 ## Toolchain identity
 
@@ -168,7 +180,8 @@ invalid encoding and size boundaries.
 
 ## Response construction
 
-Planned claims:
+Proven (`reply::answer` ≡ `specs.answer`, for every input byte string;
+the specification is parameterized by the embedded asset strings):
 
 - HTML responses contain only approved rendered pages.
 - Content-Length equals the body byte count.
@@ -180,7 +193,7 @@ Planned claims:
 
 ## Server verdict
 
-The planned server entry point is:
+The server entry point (verdict passed, see Status) is:
 
 ```rattle
 #[unconfined]
@@ -200,7 +213,7 @@ successful read and write counts. They do not establish a complete
 correspondence between application buffers and bytes delivered to a
 remote peer.
 
-Socket behavior will also be covered by integration tests.
+Socket behavior is covered by integration tests (`tests/curl.sh`).
 
 ## Static assets
 
@@ -240,7 +253,6 @@ Use `--config=small` to serialize Bazel actions on smaller machines.
 
 ### Whole-program verification
 
-Once the server exists:
 
 ```bash
 bazel --batch build --config=recheck //site:site

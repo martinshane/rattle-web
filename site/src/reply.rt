@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Pure response construction.
+//!
+//! The only dynamic HTML is produced by pages::Html::echo.
+
+use http::{Decision, Route};
+use pages::Html;
+use std::marker::Model;
+
+ghost { from Rattle.core.specs.Numbers.Decimal use of_natural };
+
+#[derive(Clone, Copy)]
+pub struct Assets {
+    pub before: &'static str,
+    pub after: &'static str,
+    pub missing: &'static str,
+    pub style: &'static str,
+    pub logo: &'static str,
+}
+
+impl Model for Assets {
+    ghost Value = { specs.Assets };
+    ghost Assets = {
+        λ before after missing style logo.
+            record {
+              before = before.now;
+              after = after.now;
+              missing = missing.now;
+              style = style.now;
+              logo = logo.now;
+            }
+    };
+}
+
+#[total]
+fn decimal(n: usize) -> String
+    ensures { result ≡ of_natural n }
+{
+    n.to_string()
+}
+
+#[total]
+fn wire(status: &[u8], mime: &[u8], body: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.wire status.now mime.now body.now }
+{
+    let digits = decimal(body.len());
+    let mut out = Vec::new();
+
+    out.extend_from_bytes(b"HTTP/1.1 ");
+    out.extend_from_bytes(status);
+    out.extend_from_bytes(b"\r\nContent-Type: ");
+    out.extend_from_bytes(mime);
+    out.extend_from_bytes(b"\r\nContent-Length: ");
+    out.extend_from_bytes(digits.as_bytes());
+    out.extend_from_bytes(b"\r\nConnection: close\r\n\r\n");
+    out.extend_from_bytes(body);
+
+    out
+}
+
+#[total]
+fn bad() -> Vec<u8>
+    ensures { result ≡ specs.bad }
+{
+    wire(
+        b"400 Bad Request",
+        b"text/plain; charset=utf-8",
+        b"Bad request\n",
+    )
+}
+
+#[total]
+fn preview(assets: &Assets, text: &str) -> Vec<u8>
+    ensures { result ≡ specs.preview assets.now text.now }
+{
+    let rendered = Html::echo(text);
+    let mut body = Vec::new();
+
+    body.extend_from_bytes(assets.before.as_bytes());
+    body.extend_from_bytes(rendered.as_bytes());
+    body.extend_from_bytes(assets.after.as_bytes());
+
+    wire(
+        b"200 OK",
+        b"text/html; charset=utf-8",
+        body.as_slice(),
+    )
+}
+
+// Decision is a public type. Handle an invalid Echo value even if
+// the caller constructs it independently of the HTTP parser.
+
+#[total]
+fn echo_reply(assets: &Assets, value: Vec<u8>) -> Vec<u8>
+    ensures { result ≡ specs.echo_reply assets.now value }
+{
+    match String::from_utf8(value) {
+        Ok(text) => preview(assets, text.as_str()),
+        Err(_) => bad(),
+    }
+}
+
+#[total]
+pub fn respond(assets: &Assets, decision: Decision) -> Vec<u8>
+    ensures { result ≡ specs.response assets.now decision }
+{
+    match decision {
+        Decision::Reject(_) => bad(),
+
+        Decision::Accept(route) => match route {
+            Route::Home => preview(assets, "<b>Hello & welcome</b>"),
+
+            Route::Echo(value) => echo_reply(assets, value),
+
+            Route::Style => wire(
+                b"200 OK",
+                b"text/css; charset=utf-8",
+                assets.style.as_bytes(),
+            ),
+
+            Route::Logo => wire(
+                b"200 OK",
+                b"image/svg+xml",
+                assets.logo.as_bytes(),
+            ),
+
+            Route::Health => wire(
+                b"200 OK",
+                b"text/plain; charset=utf-8",
+                b"ok",
+            ),
+
+            Route::Missing => wire(
+                b"404 Not Found",
+                b"text/html; charset=utf-8",
+                assets.missing.as_bytes(),
+            ),
+        },
+    }
+}
+
+/// The complete pure request-to-response computation.
+
+#[total]
+pub fn answer(assets: &Assets, input: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.answer assets.now input.now }
+{
+    respond(assets, http::parse_head(input))
+}

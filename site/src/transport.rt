@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! One bounded request head and one response per connection.
+
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::time::{Duration, Instant};
+
+ghost { from Rattle.core.specs.Numbers.Int.Duration use nanos };
+
+#[total]
+fn budget(elapsed: Duration) -> Option<Duration>
+    ensures {
+        elim result [
+          | None ↦ 5000000000 ≤ nanos elapsed
+          | Some left ↦
+              (0 < nanos left)
+              × (nanos elapsed + nanos left ≡ 5000000000)
+        ]
+    }
+{
+    let left = Duration::from_secs(5).saturating_sub(elapsed);
+
+    if left.is_zero() {
+        None
+    } else {
+        Some(left)
+    }
+}
+
+#[unconfined]
+#[never_panics]
+fn remaining(start: Instant) -> Option<Duration> {
+    let now = Instant::try_now().ok()?;
+    let elapsed = now.checked_duration_since(start)?;
+
+    budget(elapsed)
+}
+
+#[total]
+fn ended(input: &[u8]) -> bool
+    ensures { result ≡ specs.ended input.now }
+{
+    input.ends_with(b"\r\n\r\n")
+}
+
+// The returned flag says whether this chunk completed the head.
+// Bytes after the first complete delimiter are left unused.
+
+#[total]
+fn feed(head: &mut Vec<u8>, chunk: &[u8]) -> bool
+    ensures exact {
+        (result, head.new) ≡ specs.feed head.old chunk.now
+    }
+    ensures size {
+        length head.new ≤ length head.old + length chunk.now
+    }
+{
+    for &b in chunk {
+        head.push(b);
+
+        if ended(head.as_slice()) {
+            return true;
+        }
+    }
+
+    false
+}
+
+#[unconfined]
+#[never_panics]
+pub fn receive(stream: &mut TcpStream) -> Option<Vec<u8>>
+    ensures {
+        elim result [
+          | None ↦ ⊤
+          | Some bytes ↦ length bytes ≤ 8192
+        ]
+    }
+{
+    let start = Instant::try_now().ok()?;
+    let mut head = Vec::with_capacity(8192);
+
+    'reading: loop {
+        let used = head.len();
+
+        if used == 8192 {
+            return Some(head);
+        }
+
+        let room = 8192 - used;
+        let capacity = if room < 1024 { room } else { 1024 };
+
+        let mut block = [0u8; 1024];
+
+        stream.set_read_timeout(Some(remaining(start)?)).ok()?;
+
+        let n = stream
+            .read(block.as_mut_slice().split_at_mut(capacity).0)
+            .ok()?;
+
+        // Reject a read that completed after the original deadline.
+        remaining(start)?;
+
+        if n > capacity || n > 1024 {
+            return None;
+        }
+
+        if n == 0 {
+            if used == 0 {
+                return None;
+            }
+
+            // The parser rejects an incomplete head.
+            return Some(head);
+        }
+
+        let chunk = block.as_slice().split_at(n).0;
+
+        if feed(&mut head, chunk) {
+            return Some(head);
+        }
+    }
+}
+
+#[unconfined]
+#[never_panics]
+pub fn send(stream: &mut TcpStream, mut bytes: &[u8]) -> Option<()> {
+    let start = Instant::try_now().ok()?;
+
+    while !bytes.is_empty() {
+        stream.set_write_timeout(Some(remaining(start)?)).ok()?;
+
+        let n = stream.write(bytes).ok()?;
+
+        if n == 0 || n > bytes.len() {
+            return None;
+        }
+
+        bytes = bytes.split_at(n).1;
+    }
+
+    stream.shutdown(Shutdown::Write).ok()
+}

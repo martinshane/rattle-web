@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A small website built in Rattle with verified HTTP parsing and HTML text escaping.">
+  <title>Rattle Web — The echo demo</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="bar wrap">
+    <a class="brand" href="/">
+      <img src="/logo.svg" alt="" width="42" height="42">
+      <span>Rattle Web</span>
+    </a>
+    <a class="health" href="/healthz">Health check</a>
+  </header>
+
+  <main class="wrap">
+    <section class="intro">
+      <div class="eyebrow">01 / THE ECHO DEMO</div>
+      <h1>Text in.<br><em>Text out.</em></h1>
+      <p class="lede">
+        Try a few HTML tags. This little Rattle server escapes your
+        message before putting it on the page.
+      </p>
+    </section>
+
+    <section class="demo" aria-label="HTML text escaping demonstration">
+      <form action="/echo" method="get" accept-charset="UTF-8">
+        <div class="labelrow">
+          <label for="q">Your message</label>
+          <code>GET /echo</code>
+        </div>
+        <div class="inputrow">
+          <input id="q" name="q" type="text"
+                 value="&lt;b&gt;Hello &amp; welcome&lt;/b&gt;"
+                 maxlength="512" autocomplete="off" spellcheck="false">
+          <button type="submit">Echo <span aria-hidden="true">→</span></button>
+        </div>
+        <p class="hint">Up to 512 decoded UTF-8 bytes. The encoded request target must fit in 2,048 bytes.</p>
+      </form>
+
+      <div class="output">
+        <div class="labelrow">
+          <span>Rendered text</span>
+          <code>HTML / UTF-8</code>
+        </div>
+        <div class="result">

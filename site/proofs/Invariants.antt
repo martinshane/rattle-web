@@ -1,0 +1,33 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.site.crate.given use
+    transport-feed-given, transport-receive-given
+
+from Rattle.site.specs use feed
+
+from RattleGenerated.Prelude use
+    length, ◌+◌, ◌≡◌, ◌≤◌
+
+-- All consumed bytes have been incorporated into the accumulated head.
+-- The remaining computation has the same result as the original one.
+
+abbrev pub transport-feed {𝓁} :
+    transport-feed-given {𝓁, _}
+transport-feed = record {
+  loop-b = λ now.
+      (feed now.args.head.old now.args.chunk.now
+        ≡ feed now.head.old now.b-iterator)
+      × (length now.head.old + length now.b-iterator
+          ≡ length now.args.head.old + length now.args.chunk.now);
+}
+
+-- No iteration can start beyond the permitted head size.
+
+abbrev pub transport-receive {𝓁} :
+    transport-receive-given {𝓁, _}
+transport-receive = record {
+  reading = λ now. length now.head ≤ 8192;
+}

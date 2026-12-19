@@ -19,6 +19,13 @@ Linux), upstream's default `checked=off`. Command for every row:
 | 7 | `http/src/fields.rt`: accept `Content-Length: 1` instead of `0` | build fails | `fields-classify`, goals `returns-then-same`, `returns-then-same_name-3` |
 | 8 | `http/src/fields.rt`: delete the `Transfer-Encoding` rejection | build fails | `fields-classify`, goal `returns` |
 | 9 | `http/src/query.rt`: hex digit `A` decodes as `b - 54` | build fails | `query-hex`, goals `returns` and `returns-clause-fits` |
+| 10 | `site/src/reply.rt`: Content-Length serializes `body.len() + 1` | build fails | `reply-wire`, goal `returns`: `result ≡ specs.wire status.now mime.now body.now` |
+| 11 | `site/src/reply.rt`: `/style.css` serves the logo bytes | build fails | `reply-respond`, goal `returns`: `result ≡ specs.response assets.now decision` |
+| 12 | `site/src/reply.rt`: preview inserts the raw text instead of `Html::echo` | build fails | `reply-preview`, goal `returns` |
+| 13 | `site/src/reply.rt`: unknown path returns `200 OK` instead of `404 Not Found` | build fails | `reply-respond`, goal `returns` |
+| 14 | `site/src/transport.rt`: head ends at a single CRLF | build fails | `site/proofs/Lib.antt:43` (the `ended` ≡ `specs.ended` answer no longer type-checks) |
+| 15 | `site/src/transport.rt`: request budget 5 s → 6 s | build fails | `transport-budget`, goal `returns` |
+| 16 | `site/src/transport.rt`: head room `8192 - used` → `8193 - used` | build fails | `transport-receive`, goal `returns-then-feed`: `length bytes ≤ 8192` |
 
 Row 3 is the important one: the code and its reference were changed
 together, consistently, so only the independent safety property could

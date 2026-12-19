@@ -1,0 +1,45 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Lemmas.Traits.CmpLists use nat_eq_is_eqb
+from Rattle.core.specs.Sequences.Search use ends_with
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+
+from Rattle.http.specs use Bytes
+from Rattle.site.crate.needs use transport-ended-returns-goal
+
+from RattleGenerated.Prelude use
+    Bool, [], eqb, false, refl, true, ℕ,
+    ◌∷◌, ◌≡◌
+
+from std.List use append-nil, append_assoc
+from std.Path use ap, ◌∙◌
+
+-- An unsuccessful UTF-8 conversion gives a false Boolean test.
+
+pub invalid : (xs : Bytes) → ¬ (IsUtf8 xs) → is_utf8 xs ≡ false
+invalid xs bad = by_test (is_utf8 xs) refl
+  where
+    by_test : (b : Bool) → is_utf8 xs ≡ b → b ≡ false
+    by_test true e = absurd (bad (test_out xs e))
+    by_test false _ = refl
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+pub ruleset reply-echo_reply-default_tactic =
+    (auto, test_in, invalid)
+
+-- u8's PartialEq model is the native equality test.
+
+pub transport-ended-returns {𝓁} :
+    transport-ended-returns-goal {𝓁}
+transport-ended-returns it =
+    it.ends_with.ensures.value
+    ∙ ap (λ (f : ℕ → ℕ → Bool).
+        ends_with f it.args.input.now [ 13, 10, 13, 10 ])
+        nat_eq_is_eqb

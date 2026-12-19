@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "site",
+    deps = [
+        "//http:http",
+        "//pages:pages",
+        "@rattle//library/std",
+    ],
+)
