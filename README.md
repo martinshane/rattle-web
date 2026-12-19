@@ -66,7 +66,7 @@ Content-Type and Connection header.
 | Server executable (`//site:site`) | Whole-program verdict passed: `#[unconfined] #[never_panics] main`, no axioms, no foreign code; static-pie binary |
 | Socket integration tests | Pass on native x86-64 Linux (`tests/curl.sh`): every route, 400/404, POST, all 50 fixtures over a real socket incl. oversized heads, split delimiter, slow-client deadline (closed after 5.0 s), recovery |
 | Negative verification tests | 16 mutations rejected; see [MUTATIONS.md](MUTATIONS.md) |
-| Container images | Dockerfile written; not built yet (needs the toolchain image) |
+| Container images | Built 2026-12-19 with kaniko from this Dockerfile, FROM the toolchain image pinned by digest; in-image proof recheck, tests and socket tests pass; runtime smoke test passes. Both images are PRIVATE and not yet published |
 
 All results were obtained with upstream `3237c149` built from source,
 with prechecked proofs disabled (`checked=off`).
@@ -80,8 +80,8 @@ The build target is x86-64 Linux.
 
 The container build uses a prebuilt Rattle compiler from the companion
 [rattle-toolchain](https://github.com/martinshane/rattle-toolchain)
-project. Until its image is published, build it locally using that
-repository's instructions.
+project. Its image is built but still private, so for now build it
+locally using that repository's instructions.
 
 From a parent folder containing both repositories:
 

@@ -16,8 +16,39 @@ from source at upstream `3237c1496bb7566637d2bacf51c67d8c984d4e56`,
 | `tests/curl.sh` | PASS: routes, 400/404/POST, 50 socket fixture cases, split delimiter, slow client closed after 5.00 s, recovery |
 | Mutations | 16 deliberate bugs rejected (MUTATIONS.md) |
 
-The container images and the release evidence table below are still
-pending: they need the published toolchain image.
+The site container image was built on 2026-12-19 with kaniko (no Docker
+daemon) from the checked-in `Dockerfile`, `FROM` the private toolchain image
+pinned by digest, with `PROOFS=recheck`. The executable inside the image is
+byte-identical to the native build above (SHA-256 `74fb76a6…0676`). See
+"Site image" below and the release evidence table.
+
+## Site image (2026-12-19, private, not published)
+
+| Field | Value |
+|---|---|
+| Image manifest digest | `sha256:d81dc56386eab60b4f2ae0bbf804a2b0716757cb7af47494213324f7769a2f81` |
+| Layers | 1 layer, 774,451 bytes compressed: `/site` + `/licenses/` (500 license/notice files) |
+| Runtime config | `Entrypoint ["/site"]`, `User 65532:65532`, `PORT=8080`, exposes `8080/tcp` |
+| Built from | rattle-web `8d71f55`, toolchain `sha256:31c9d8cc…e137` |
+| Where it lives | OCI layout kept by the maintainer; not pushed to any registry yet |
+
+One build-only difference: kaniko has no per-step network sandbox, so the
+staged build context drops `--network=none` from the `RUN bash tests/curl.sh`
+step (the socket tests only use loopback). The checked-in `Dockerfile` is
+unchanged and keeps `--network=none` for BuildKit users.
+
+Runtime smoke test (Docker 29.8 on OrbStack, `linux/amd64` via Rosetta,
+`--read-only --cap-drop ALL`): `/` 200 (2,624 B), `/healthz` 200 `ok`,
+`/style.css` 200 `text/css`, `/logo.svg` 200 `image/svg+xml`, unknown path
+404, POST 400, a 9,000-byte header 400, a stalled half-sent request closed
+after ~5.4 s, and `/echo?q=%3Cb%3Ehi%3C%2Fb%3E%26%22` rendered as
+`&lt;b&gt;hi&lt;/b&gt;&amp;&quot;`.
+
+Visual check (headless Chrome screenshot of the containerized site, reviewed
+by eye): the stylesheet and SVG logo load, and
+`/echo?q=%3Cscript%3Ealert%3C%2Fscript%3E%20%26%20Hello%20Rattle` shows the
+literal text `<script>alert</script> & Hello Rattle` in the rendered-text
+panel; nothing executes.
 
 ## Toolchain identity
 
@@ -27,9 +58,10 @@ pending: they need the published toolchain image.
 | Bazel | `9.3.1` |
 | Rust bootstrap | `nightly-2026-08-15` |
 | Target | `x86_64-linux` |
-| Toolchain image digest | Pending |
-| Compiler executable SHA-256 | Pending |
-| Checked proof archive SHA-256 | Pending |
+| Toolchain image | `ghcr.io/martinshane/rattle-toolchain:3237c1496bb7566637d2bacf51c67d8c984d4e56` (private) |
+| Toolchain image digest | `sha256:31c9d8ccd5b2340cdeeaab08a767a8aa426a063632bd0c123c2c7d358234e137` |
+| Compiler executable SHA-256 | `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0` |
+| Checked proof archive SHA-256 | `5e7eba556b6e8ea40790132df99c77328b25a58ea0beb02f2bbf1f9613d0f785` |
 
 ## HTML escaping
 
@@ -318,21 +350,21 @@ Record the following for each release.
 
 | Evidence | Result |
 |---|---|
-| Application commit | Pending |
-| Upstream commit | Pending |
-| Compiler digest | Pending |
-| Toolchain image digest | Pending |
-| Verification build | Pending |
-| Standard-library recheck | Pending |
-| Application tests | Pending |
-| Negative verification tests | Pending |
-| HTTP fixture tests | Pending |
-| Socket integration tests | Pending |
-| Runtime image smoke test | Pending |
-| Declared axioms | Pending |
-| Peak build memory | Pending |
-| Build duration | Pending |
-| License inventory | Pending |
+| Application commit | `8d71f55` |
+| Upstream commit | `3237c1496bb7566637d2bacf51c67d8c984d4e56` |
+| Compiler digest | `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0` |
+| Toolchain image digest | `sha256:31c9d8ccd5b2340cdeeaab08a767a8aa426a063632bd0c123c2c7d358234e137` |
+| Verification build | Pass: `bazel build --config=recheck //site:site` inside the image build (verdict checked) |
+| Standard-library recheck | Pass: `PROOFS=recheck` rechecked `@rattle//library/std` and dependencies in the image build |
+| Application tests | Pass: `//pages:pages_test`, `//http:http_test` (2/2 targets) |
+| Negative verification tests | 16 mutations rejected (MUTATIONS.md; run natively, not in the image build) |
+| HTTP fixture tests | 50/50 (in `//http:http_test`) |
+| Socket integration tests | `PASS: curl, 50 socket cases, split delimiter, deadline, recovery` (image build) |
+| Runtime image smoke test | Pass (see Site image above) |
+| Declared axioms | None: no `site.verdict.axioms`, no foreign code |
+| Peak build memory | Not measured (builder had 64 GB) |
+| Build duration | 3 min 57 s for the site image on 32 vCPU (toolchain image built separately) |
+| License inventory | `/licenses/rattle-web/LICENSE` + `/licenses/upstream/` (upstream notices incl. patched `notices.sh` output) |
 
 ## References
 
