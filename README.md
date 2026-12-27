@@ -1,5 +1,7 @@
 # Rattle Web
 
+[![rattle.run](https://rattle.run/badge/martinshane/rattle-web.svg)](https://rattle.run/martinshane/rattle-web)
+
 A website starter for [Rattle](https://github.com/anthropics/rattle),
 with formally verified HTTP request parsing and HTML text escaping.
 
